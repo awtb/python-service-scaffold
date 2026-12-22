@@ -1,0 +1,81 @@
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import suppress
+
+import pytest
+from aio_pika import connect_robust
+from aio_pika.exceptions import AMQPError
+from prometheus_client import REGISTRY
+from taskiq.api.receiver import run_receiver_task
+from taskiq_aio_pika import AioPikaBroker
+
+import {{ package_name }}.workers.container  # noqa: F401
+from {{ package_name }}.workers.app import BROKERS
+
+from tests.fixtures.waiting import wait_for_state
+
+
+def tasks_succeeded(task_name: str, queue: str = "default") -> float:
+    labels = {"task_name": task_name, "queue": queue}
+    return REGISTRY.get_sample_value("taskiq_tasks_succeeded_total", labels) or 0.0
+
+
+async def _tasks_in_flight() -> float:
+    return sum(
+        sample.value
+        for metric in REGISTRY.collect()
+        if metric.name == "taskiq_tasks_in_flight"
+        for sample in metric.samples
+    )
+
+
+async def _open_read_channel(broker: AioPikaBroker) -> None:
+    if broker.read_channel is None:
+        broker.read_conn = await connect_robust(broker.url, **broker._conn_kwargs)
+        broker.read_channel = await broker.read_conn.channel()
+
+
+async def _purge_queues(broker: AioPikaBroker) -> None:
+    channel = broker.write_channel
+    if channel is None or channel.is_closed:
+        return
+    for task_queue in broker._task_queues:
+        with suppress(AMQPError):
+            queue = await channel.get_queue(task_queue.name, ensure=False)
+            await queue.purge()
+
+
+@pytest.fixture(scope="session")
+async def taskiq_session(rabbitmq_url: str) -> AsyncIterator[None]:
+    """Run the real TaskIQ receivers inside the pytest worker."""
+    brokers = list(BROKERS.values())
+    for broker in brokers:
+        broker.url = rabbitmq_url
+        broker.is_worker_process = False
+        await broker.startup()
+        await _open_read_channel(broker)
+        broker.is_worker_process = True
+    receivers = [
+        asyncio.create_task(run_receiver_task(broker, run_startup=False))
+        for broker in brokers
+    ]
+    try:
+        yield
+    finally:
+        for receiver in receivers:
+            receiver.cancel()
+            with suppress(asyncio.CancelledError):
+                await receiver
+        for broker in brokers:
+            broker.is_worker_process = False
+            with suppress(AMQPError, AttributeError):
+                await broker.shutdown()
+
+
+@pytest.fixture
+async def taskiq_worker(taskiq_session: None) -> AsyncIterator[None]:
+    yield
+    for broker in BROKERS.values():
+        await _purge_queues(broker)
+    with suppress(AssertionError):
+        await wait_for_state(_tasks_in_flight, lambda running: running == 0)

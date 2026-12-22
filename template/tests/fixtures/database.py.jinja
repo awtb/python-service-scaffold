@@ -1,0 +1,107 @@
+import uuid
+from collections.abc import AsyncIterator
+
+import pytest
+from alembic import command as alembic_command
+from alembic.config import Config as AlembicConfig
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.pool import NullPool
+
+from {{ package_name }}.config import DatabaseSettings, settings
+
+from tests.fixtures.containers import PostgresServer
+
+TEMPLATE_DB = "test_template"
+
+
+def _run_migrations(sync_url: str) -> None:
+    engine = create_engine(sync_url, poolclass=NullPool)
+    with engine.connect() as connection:
+        config = AlembicConfig("alembic.ini")
+        config.attributes["connection"] = connection
+        alembic_command.upgrade(config, "head")
+        connection.commit()
+    engine.dispose()
+
+
+@pytest.fixture(scope="session")
+async def template_db_name(postgres_server: PostgresServer) -> str:
+    admin = create_async_engine(postgres_server.admin_url, isolation_level="AUTOCOMMIT")
+    async with admin.connect() as conn:
+        await conn.execute(text(f'CREATE DATABASE "{TEMPLATE_DB}"'))
+    await admin.dispose()
+    template_url = postgres_server.database_url(TEMPLATE_DB)
+    _run_migrations(template_url.replace("+asyncpg", "+psycopg2", 1))
+    return TEMPLATE_DB
+
+
+@pytest.fixture
+async def test_db_url(
+    postgres_server: PostgresServer, template_db_name: str
+) -> AsyncIterator[str]:
+    name = f"test_{uuid.uuid4().hex}"
+    admin = create_async_engine(postgres_server.admin_url, isolation_level="AUTOCOMMIT")
+    async with admin.connect() as conn:
+        await conn.execute(
+            text(f'CREATE DATABASE "{name}" WITH TEMPLATE "{template_db_name}"')
+        )
+    yield postgres_server.database_url(name)
+    async with admin.connect() as conn:
+        await conn.execute(
+            text(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                "WHERE datname = :dbname AND pid <> pg_backend_pid()"
+            ),
+            {"dbname": name},
+        )
+        await conn.execute(text(f'DROP DATABASE IF EXISTS "{name}"'))
+    await admin.dispose()
+
+
+@pytest.fixture
+async def db_engine(test_db_url: str) -> AsyncIterator[AsyncEngine]:
+    engine = create_async_engine(test_db_url, poolclass=NullPool)
+    try:
+        yield engine
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture
+def session_maker(db_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
+    return async_sessionmaker(db_engine, expire_on_commit=False)
+
+
+@pytest.fixture
+async def session(
+    session_maker: async_sessionmaker[AsyncSession],
+) -> AsyncIterator[AsyncSession]:
+    async with session_maker() as db:
+        yield db
+
+
+@pytest.fixture
+def database_settings(
+    test_db_url: str, monkeypatch: pytest.MonkeyPatch
+) -> DatabaseSettings:
+    """Point the application settings at the test database.
+
+    For code that builds its own container from the settings, such as the CLI.
+    """
+    url = make_url(test_db_url)
+    db = DatabaseSettings(
+        host=url.host,
+        port=url.port,
+        name=url.database,
+        user=url.username,
+        password=url.password,
+    )
+    monkeypatch.setattr(settings, "db", db)
+    return db

@@ -1,0 +1,27 @@
+from typing import Annotated
+
+from dishka import FromDishka
+from dishka.integrations.fastapi import DishkaRoute
+from fastapi import APIRouter, Depends
+from fastapi.security import OAuth2PasswordRequestForm
+
+from {{ package_name }}.api.schemas.auth import TokenResponse
+from {{ package_name }}.features.auth.dto import AccessTokenDTO
+from {{ package_name }}.features.auth.use_cases import Login, LoginCommand
+
+router = APIRouter(route_class=DishkaRoute, prefix="/auth", tags=["Auth"])
+
+
+@router.post(
+    "/token",
+    response_model=TokenResponse,
+    summary="Issue an access token",
+    description="OAuth2 password grant; `username` carries the email.",
+)
+async def issue_token(
+    use_case: FromDishka[Login],
+    form: Annotated[OAuth2PasswordRequestForm, Depends()],
+) -> AccessTokenDTO:
+    return await use_case.execute(
+        LoginCommand(email=form.username, password=form.password)
+    )

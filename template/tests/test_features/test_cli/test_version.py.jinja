@@ -1,0 +1,12 @@
+from click.testing import CliRunner
+
+from {{ package_name }} import __version__
+from {{ package_name }}.cli import cli
+
+
+class TestVersionCommand:
+    def test_prints_package_version(self) -> None:
+        result = CliRunner().invoke(cli, ["version"])
+
+        assert result.exit_code == 0, result.output
+        assert result.output.strip() == __version__

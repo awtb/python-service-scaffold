@@ -1,0 +1,16 @@
+from dataclasses import dataclass
+
+from {{ package_name }}.features.pings.protocols import PingDispatcher
+
+
+@dataclass(frozen=True, slots=True)
+class RequestPingCommand:
+    message: str
+
+
+class RequestPing:
+    def __init__(self, dispatcher: PingDispatcher) -> None:
+        self._dispatcher = dispatcher
+
+    async def execute(self, command: RequestPingCommand) -> None:
+        await self._dispatcher.request_ping(command.message)

@@ -1,0 +1,52 @@
+import pytest
+from dishka import AsyncContainer
+from sqlalchemy import literal, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from {{ package_name }}.config import DatabaseSettings
+from {{ package_name }}.di.container import make_container
+from {{ package_name }}.shared.transaction import TransactionManager
+
+from tests.fixtures.di import entrypoint_providers
+
+
+class TestDatabaseWiring:
+    async def test_default_container_connects_with_the_database_settings(
+        self, database_settings: DatabaseSettings
+    ) -> None:
+        container = make_container(*entrypoint_providers())
+        try:
+            async with container() as request_scope:
+                session = await request_scope.get(AsyncSession)
+
+                assert await session.scalar(select(literal(1))) == 1
+        finally:
+            await container.close()
+
+
+class TestUnitOfWork:
+    async def test_closes_the_transaction_when_the_block_succeeds(
+        self, container: AsyncContainer
+    ) -> None:
+        async with container() as request_scope:
+            session = await request_scope.get(AsyncSession)
+            uow = await request_scope.get(TransactionManager)
+
+            async with uow:
+                await session.scalar(select(literal(1)))
+
+            assert not session.in_transaction()
+
+    async def test_rolls_back_and_reraises_when_the_block_fails(
+        self, container: AsyncContainer
+    ) -> None:
+        async with container() as request_scope:
+            session = await request_scope.get(AsyncSession)
+            uow = await request_scope.get(TransactionManager)
+
+            with pytest.raises(RuntimeError, match="boom"):
+                async with uow:
+                    await session.scalar(select(literal(1)))
+                    raise RuntimeError("boom")
+
+            assert not session.in_transaction()

@@ -1,78 +1,309 @@
-{%- set dependencies -%}
-{% if include_postgresql_integration -%}
-"asyncpg>=0.31.0",
-"greenlet>=3.3.2",
-"psycopg2-binary>=2.9.11",
-{% endif -%}
-"pydantic-settings>=2.6,<3.0",
-{% if include_postgresql_integration -%}
-"sqlalchemy>=2.0.48",
-{% endif -%}
-"structlog>=25.0,<26.0",
-"typer>=0.16,<1.0",
-{% if include_templating_component -%}
-"jinja2>=3.1,<4.0",
-{% endif -%}
-{% if include_http_runtime -%}
-"fastapi>=0.115,<1.0",
-"prometheus-client>=0.22,<1.0",
-"uvicorn[standard]>=0.30,<1.0",
-{% if include_users_feature and include_postgresql_integration -%}
-"PyJWT>=2.10,<3.0",
-"python-multipart>=0.0.20,<1.0",
-{% endif -%}
-{% endif -%}
-{% if include_tg_bot_runtime and include_http_runtime -%}
-"aiogram>=3.24,<4.0",
-{% endif -%}
-{% if include_redis_integration and not include_stream_runtime -%}
-"redis>=7.2,<8.0",
-{% endif -%}
-{% if include_stream_runtime and include_redis_integration -%}
-"faststream[redis]>=0.6.7,<0.7",
-{% endif -%}
-{%- endset -%}
-{%- set dev_dependencies -%}
-{% if include_postgresql_integration -%}
-"alembic>=1.14,<2.0",
-{% endif -%}
-{% if include_pre_commit -%}
-"pre-commit>=4.0,<5.0",
-{% endif -%}
-{% if include_tests -%}
-"pytest>=8.0,<9.0",
-"pytest-asyncio>=0.24,<1.0",
-{% if include_http_runtime or (include_stream_runtime and include_redis_integration) -%}
-"httpx>=0.27,<1.0",
-{% endif -%}
-{% if include_postgresql_integration -%}
-"testcontainers[postgres]>=4.13,<5.0",
-{% endif -%}
-{% endif -%}
-{%- endset -%}
-[build-system]
-requires = ["hatchling>=1.27.0"]
-build-backend = "hatchling.build"
-
 [project]
 name = "{{ project_slug }}"
 version = "0.1.0"
 description = "{{ project_description }}"
-readme = "README.md"
 requires-python = ">={{ python_version }}"
 dependencies = [
-{{ dependencies | trim | indent(2, true) }}
+    "click>=8.1",
+    "dishka>=1.6",
+    "pydantic>=2.11",
+    "pydantic-settings>=2.10",
+    "structlog>=25.1",
+{%- if has_api %}
+    "fastapi>=0.115",
+    "uvicorn>=0.34",
+{%- endif %}
+{%- if has_metrics %}
+    "prometheus-client>=0.22",
+{%- endif %}
+{%- if has_postgres %}
+    "SQLAlchemy[asyncio]>=2.1",
+    "asyncpg>=0.30",
+    "psycopg2-binary>=2.9",
+    "alembic>=1.16",
+{%- endif %}
+{%- if has_redis %}
+    "redis>=6.0",
+{%- endif %}
+{%- if has_workers %}
+    "taskiq>=0.11.18",
+    "taskiq-aio-pika>=0.6",
+{%- endif %}
+{%- if has_stream %}
+    "faststream[redis]>=0.6.7,<0.7",
+    "dishka-faststream>=0.1",
+{%- endif %}
+{%- if has_bot %}
+    "aiogram>=3.24,<4",
+{%- endif %}
+{%- if has_templating %}
+    "jinja2>=3.1",
+{%- endif %}
+{%- if has_users %}
+    "bcrypt>=4.2",
+    "pyjwt>=2.10",
+{%- if has_api %}
+    "email-validator>=2.2",
+    "python-multipart>=0.0.20",
+{%- endif %}
+{%- endif %}
 ]
 
-[project.optional-dependencies]
+[project.scripts]
+{{ project_slug }} = "{{ package_name }}.cli:cli"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/{{ package_name }}"]
+
+[dependency-groups]
 dev = [
-{{ dev_dependencies | trim | indent(2, true) }}
+    "commitizen>=4",
+    "import-linter>=2.18",
+    "mypy>=1.17",
+    "pre-commit>=4.0,<5",
+    "ruff>=0.15",
+{%- if include_tests %}
+    "pytest>=9.0,<10",
+    "pytest-asyncio>=1.3,<2",
+    "pytest-cov>=6",
+    "pytest-xdist>=3.6",
+{%- if has_api %}
+    "httpx>=0.28",
+{%- endif %}
+{%- if has_users %}
+    "dirty-equals>=0.11",
+    "polyfactory>=3.3",
+{%- endif %}
+{%- set tc_extras = (["postgres"] if has_postgres else []) + (["rabbitmq"] if has_workers else []) + (["redis"] if has_redis else []) %}
+{%- if tc_extras %}
+    "testcontainers[{{ tc_extras | join(",") }}]>=4.15",
+{%- endif %}
+{%- endif %}
 ]
-{% if include_tests %}
+{%- if include_tests %}
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-{% endif %}
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
 
-[tool.hatch.build.targets.wheel]
-packages = ["{{ package_name }}"]
+[tool.coverage.run]
+{%- if has_postgres %}
+# SQLAlchemy async switches greenlets; without this, lines after an await on
+# the engine are counted as missing (coveragepy#1082).
+concurrency = ["thread", "greenlet"]
+{%- endif %}
+# The CLI only starts servers and workers; the suite reaches the code behind it
+# through HTTP and `.kiq()`.
+omit = ["src/{{ package_name }}/__main__.py"]
+{%- endif %}
+
+[tool.ruff]
+line-length = 88
+target-version = "py{{ python_version | replace('.', '') }}"
+src = [".", "src"]
+{%- if has_postgres %}
+extend-exclude = ["migrations"]
+{%- endif %}
+
+[tool.ruff.lint]
+select = [
+    "E",
+    "W",
+    "F",
+    "I",
+    "N",
+    "UP",
+    "B",
+    "BLE",
+    "ASYNC",
+    "SIM",
+    "C4",
+    "RET",
+    "RSE",
+    "PL",
+    "RUF",
+    "TID",
+    "T20",
+    "ERA",
+    "PGH",
+    "C90",
+    "ANN",
+]
+ignore = ["PLR2004"]
+
+{% if include_tests -%}
+[tool.ruff.lint.isort]
+# Keep `tests.…` imports in their own block after the package's, whatever the
+# package is called.
+known-first-party = ["{{ package_name }}"]
+known-local-folder = ["tests"]
+
+{% endif -%}
+[tool.ruff.lint.pylint]
+max-args = 6
+max-statements = 25
+max-branches = 8
+
+[tool.ruff.lint.mccabe]
+max-complexity = 8
+{%- if has_api %}
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = [
+    "fastapi.Depends",
+    "fastapi.Query",
+    "fastapi.Path",
+    "fastapi.Body",
+    "fastapi.Header",
+    "fastapi.File",
+    "fastapi.Form",
+    "fastapi.Cookie",
+    "fastapi.Security",
+]
+{%- endif %}
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+{%- if has_api %}
+"fastapi.HTTPException".msg = "raise a {{ package_name }}.shared.errors.DomainError subclass; api/errors.py maps it to HTTP"
+{%- if has_workers %}
+"fastapi.BackgroundTasks".msg = "deferred work goes through TaskIQ (see AGENTS.md)"
+{%- endif %}
+{%- endif %}
+{%- if has_postgres %}
+"sqlalchemy.text".msg = "SQLAlchemy Core only; text() is allowed in repo.py for what Core cannot express"
+{%- endif %}
+"os.getenv".msg = "read settings through {{ package_name }}.config"
+"os.environ".msg = "read settings through {{ package_name }}.config"
+"src".msg = "the package is {{ package_name }}: from {{ package_name }}.… (src/ is a directory, not a package)"
+
+[tool.ruff.lint.per-file-ignores]
+{%- if has_postgres %}
+"**/repo.py" = ["TID251"]
+"tools/*.py" = ["T20"]
+{%- endif %}
+{%- if include_tests %}
+"tests/**" = ["E501", "PL", "C90", "TID251", "ASYNC109", "ANN"]
+{%- endif %}
+# Ratchet: every line below this comment is known debt. A change may remove
+# entries, never add them.
+
+[tool.mypy]
+strict = true
+warn_unreachable = true
+plugins = ["pydantic.mypy"]
+explicit_package_bases = true
+mypy_path = "src"
+namespace_packages = true
+{%- if has_postgres %}
+exclude = ["migrations/"]
+{%- endif %}
+
+# Ratchet: add `[[tool.mypy.overrides]]` blocks only for third-party packages
+# without types. A change may remove modules or codes, never add them.
+
+[tool.importlinter]
+root_package = "{{ package_name }}"
+include_external_packages = true
+
+# Ratchet: an `ignored_imports` list on a contract holds known violations. A
+# change may remove lines, never add them.
+[[tool.importlinter.contracts]]
+name = "layers"
+type = "layers"
+layers = [
+    "{{ package_name }}.cli",
+{%- if has_api %}
+    "{{ package_name }}.api",
+{%- endif %}
+{%- if has_bot %}
+    "{{ package_name }}.bot",
+{%- endif %}
+{%- if has_stream %}
+    "{{ package_name }}.stream",
+{%- endif %}
+{%- if has_workers %}
+    "{{ package_name }}.workers",
+{%- endif %}
+    "{{ package_name }}.di",
+    "{{ package_name }}.features",
+    "{{ package_name }}.integrations",
+    "{{ package_name }}.shared : {{ package_name }}.platform : {{ package_name }}.config",
+]
+{%- if has_postgres %}
+# The one deliberate exception, not debt: the model registry imports every
+# feature's ORM models so that Alembic sees the whole schema.
+ignored_imports = [
+    "{{ package_name }}.platform.db.models -> {{ package_name }}.features.*.infra.models",
+]
+{%- if not has_users %}
+unmatched_ignore_imports_alerting = "none"
+{%- endif %}
+{%- endif %}
+
+[[tool.importlinter.contracts]]
+name = "domain is transport-agnostic"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = [
+    "{{ package_name }}.features",
+    "{{ package_name }}.integrations",
+    "{{ package_name }}.shared",
+    "{{ package_name }}.platform",
+]
+forbidden_modules = [
+    "click",
+    "dishka",
+{%- if has_api %}
+    "fastapi",
+    "starlette",
+    "{{ package_name }}.api",
+{%- endif %}
+{%- if has_bot %}
+    "aiogram",
+    "{{ package_name }}.bot",
+{%- endif %}
+{%- if has_workers %}
+    "{{ package_name }}.workers",
+{%- endif %}
+{%- if has_stream %}
+    "faststream",
+    "{{ package_name }}.stream",
+{%- endif %}
+    "{{ package_name }}.cli",
+    "{{ package_name }}.di",
+]
+{%- if has_workers %}
+
+[[tool.importlinter.contracts]]
+name = "features do not enqueue"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["{{ package_name }}.features"]
+forbidden_modules = ["taskiq", "{{ package_name }}.platform.taskiq"]
+{%- endif %}
+{%- if has_users or has_workers %}
+
+[[tool.importlinter.contracts]]
+name = "use cases know no infrastructure"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["{{ package_name }}.features.*.use_cases"]
+forbidden_modules = [
+{%- if has_users %}
+    "{{ package_name }}.features.*.infra",
+{%- endif %}
+    "{{ package_name }}.platform",
+{%- if has_postgres %}
+    "sqlalchemy",
+{%- endif %}
+]
+{%- endif %}
+
+[tool.commitizen]
+name = "cz_conventional_commits"

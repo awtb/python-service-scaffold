@@ -1,0 +1,19 @@
+"""Every ORM model, imported so that `Base.metadata` is complete.
+
+Alembic loads this module. A feature keeps its models in
+`features/<feature>/infra/models.py`; add one import here per models module.
+
+This is the only module in `platform` that may import a feature: the `layers`
+contract in pyproject.toml ignores exactly these imports and nothing else.
+"""
+{% if has_users %}
+from {{ package_name }}.features.users.infra.models import User
+{%- endif %}
+from {{ package_name }}.platform.db.base import Base
+
+__all__ = [
+    "Base",
+{%- if has_users %}
+    "User",
+{%- endif %}
+]

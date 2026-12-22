@@ -1,0 +1,26 @@
+from collections.abc import AsyncIterator
+
+import pytest
+from dishka import Provider
+from redis.asyncio import Redis
+
+from {{ package_name }}.config import RedisSettings
+from {{ package_name }}.platform.redis.client import make_async_client
+
+from tests.fixtures.containers import RedisServer
+from tests.fixtures.di import override_instances
+
+
+@pytest.fixture
+async def redis_client(
+    redis_server: RedisServer, di_overrides: list[Provider]
+) -> AsyncIterator[Redis]:
+    redis_settings = RedisSettings(host=redis_server.host, port=redis_server.port)
+    di_overrides.append(override_instances({RedisSettings: redis_settings}))
+    client = make_async_client(redis_settings)
+    await client.flushdb()
+    try:
+        yield client
+    finally:
+        await client.flushdb()
+        await client.aclose()

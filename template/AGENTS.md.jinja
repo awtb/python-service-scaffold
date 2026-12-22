@@ -1,89 +1,234 @@
+{%- set stack = ["Python " ~ python_version, "`uv`", "dishka"] + (["FastAPI"] if has_api else []) + (["SQLAlchemy 2 (async)", "Alembic", "Postgres"] if has_postgres else []) + (["Redis"] if has_redis else []) + (["TaskIQ", "RabbitMQ"] if has_workers else []) + (["FastStream"] if has_stream else []) + (["aiogram"] if has_bot else []) -%}
 # AGENTS.md
 
-## Project
+Brief for agents working on `{{ project_slug }}`. Read it before touching code.
 
-`{{ project_name }}` is a small Python service generated from `python-service-scaffold`.
+## Context
 
-Treat this codebase as a set of explicit building blocks:
+{{ project_description }}
 
-- `runtimes` for delivery and execution
-- `features` for business capabilities
-- `infra` for technical adapters and shared wiring
-- `dto` for shared transport-neutral data shapes
-- `protocols` for interfaces across boundaries
+Stack: {{ stack | join(" · ") }}.
 
-Keep the project small, explicit, and easy to simplify. Prefer using an existing package over introducing a new top-level directory.
+## Run
 
-## Architecture rules
+```
+just install
+{%- if has_postgres or has_redis or has_workers %}
+cp .env.example .env
+just infra up
+{%- endif %}
+{%- if has_postgres %}
+just migration up
+{%- endif %}
+{%- if has_api %}
+just start api
+{%- endif %}
+```
 
-- Keep shared bootstrap and common wiring separate from business logic.
-- Keep runtime-specific code inside its runtime package.
-- Keep business logic in `features/` when possible, not in runtime adapters.
-- Keep integrations optional and explicit.
-- Keep generated code understandable without scaffold internals.
-- Keep changes easy to delete, replace, or refactor later.
+| Task | Command |
+|---|---|
+| Lint, types, import contracts | `just lint` (never `ruff`, `mypy`, `lint-imports` or `pre-commit` directly) |
+{%- if include_tests %}
+| Full suite with the coverage gate | `just test` |
+| Some suites | `just test-feature tests/test_features/test_<feature>` |
+{%- endif %}
 
-## Placement rules
+## How to work
 
-- Put CLI startup wiring and commands in `{{ package_name }}/runtimes/cli/`.
-- Put HTTP routers, dependencies, schemas, middleware, lifecycle hooks, and exception handlers in `{{ package_name }}/runtimes/http/`.
-- Put Telegram bot routers, callbacks, keyboards, FSM states, and dispatcher wiring in `{{ package_name }}/runtimes/tg_bot/`.
-- Put FastStream app wiring, subscribers, publishers, and related runtime code in `{{ package_name }}/runtimes/stream/`.
-- Put business use cases in `{{ package_name }}/features/<feature_name>/use_cases/`.
-- Put feature-local DTOs and interfaces in `{{ package_name }}/features/<feature_name>/`, usually in `dto.py` and `protocols.py`.
-- Put feature-specific infrastructure that should stay close to the feature in `{{ package_name }}/features/<feature_name>/infra/`.
-- Put shared DTOs used by multiple features or runtimes in `{{ package_name }}/dto/`.
-- Put cross-layer interfaces in `{{ package_name }}/protocols/`.
-- Put shared infrastructure adapters in `{{ package_name }}/infra/`.
-- Put settings in `{{ package_name }}/settings.py`.
-- Put logging setup in `{{ package_name }}/infra/logging/`.
-- Put templating adapters and template loading in `{{ package_name }}/infra/templating/`.
-- Put Jinja templates in `{{ package_name }}/infra/templating/templates/`.
-- Put Redis integration code in `{{ package_name }}/infra/redis/`.
-- Put database session management and unit-of-work code in `{{ package_name }}/infra/db/`.
-- Put SQLAlchemy models in `{{ package_name }}/infra/db/models/`.
-- Put migrations in `alembic/`.
-- Put tests in `tests/unit/`, `tests/integration/`, or `tests/e2e/` based on scope.
-- Put shared test fixtures and helpers in `tests/support/`.
-- Put project-wide operational notes in `README.md`.
+- **Audit before modifying.** Beyond a one-line fix, read the module and its immediate callers and show the findings first (format at the end).
+- **Commit only when asked.** One step per commit, conventional subject. Never `--no-verify`.
+- **Ratchet lists only shrink:** `per-file-ignores`, mypy `overrides` and import-linter `ignored_imports` in `pyproject.toml`{% if has_postgres %}, `tools/commit_sites.txt`{% endif %}, inline `noqa` / `type: ignore`. When you touch a listed file, remove its entry and fix what the tool reports.
+{%- if include_tests %}
+- **Tests:** rules in `tests/AGENTS.md`. Fakes go in through `di_overrides`, never by patching module attributes.
+{%- endif %}
+- **No comments** unless one states what the code cannot: a hidden invariant, a workaround, an external constraint.
+- **Short methods, no speculative generality.** Build what the task requires.
+- **Done means** `just lint` passes{% if include_tests %}, the affected suites pass, and new behaviour has an integration test through its real entry point{% endif %}. Report a failure with its output; never call unverified work done.
 
-## Boundary rules
+**Ask first:**
 
-- Do not put business logic in runtime modules if it can live in a feature use case.
-- Do not put HTTP-specific, CLI-specific, bot-specific, or stream-specific code in `features/`.
-- Do not make `features/` depend directly on FastAPI, FastStream, Click, SQLAlchemy sessions, or similar runtime details when a protocol is enough.
-- Do not return HTTP schemas, ORM models, or other edge types from protocols; use DTOs across boundaries.
-- Do not add generic base abstractions or hidden framework layers unless they solve a repeated problem already present in the codebase.
-- Do not create a new top-level package for a concern that fits under `runtimes`, `features`, `infra`, `dto`, or `protocols`.
+- a new dependency;
+{%- if has_postgres %}
+- a migration that drops or rewrites data;
+{%- endif %}
+{%- if has_api %}
+- a change to a wire contract a client reads;
+{%- endif %}
+- a change to {% if has_workers %}a `task_name`, {% endif %}a log `event` or a metric name;
+- anything that touches production or another repository.
 
-## Change rules
+## Feature packages
 
-- Prefer minimal, local changes over broad restructuring.
-- Prefer explicit wiring over magic.
-- Apply SOLID pragmatically, not dogmatically.
-- Keep code DRY, but do not extract abstractions too early.
-- Keep code KISS: choose the simplest solution that fits the current problem.
-- If code is runtime-specific, keep it inside that runtime package.
-- If code is business-specific, keep it inside a feature package even if only one runtime uses it today.
-- If a feature grows, split large `dto.py` or `protocols.py` modules into packages instead of creating new top-level layers.
-- The scaffold does not assume a separate business `models.py` layer by default.
+`src/{{ package_name }}/features/` is flat: one package per domain entity.
 
-## Commit rules
+```
+<feature>/
+  dto.py  enums.py  protocols.py  exceptions.py
+  infra/         models.py, repo.py, one file per vendor or storage implementation
+  use_cases/     one file per scenario, its Command or Query beside the handler
+```
 
-- Use Conventional Commits only.
-- Keep one commit per file.
-- Do not bundle edits to multiple files into one commit.
-- If a task requires coordinated changes across multiple files, split them into separate commits where possible.
-- If separate commits would make the history misleading or unsafe, stop and ask before deviating from this rule.
+- **One entity per package.** A facet extends the package; an entity with its own table or owner gets its own.
+- **No `service.py`, `queries/` or `dispatch.py`.**{% if has_api %} Wire models live in `api/schemas/<router>.py`.{% endif %}{% if has_postgres %} ORM models live in the feature's `infra/models.py`.{% endif %}
+- **A file is named for what it holds.** If the name needs explaining (`external.py`, `helpers.py`), it is wrong. Files serving one concern go in a named folder (`validation/`, `infra/fetchers/`).
+- **`dto.py` holds frozen dataclasses only;** behaviour lives in a class elsewhere.
+- **Every class in `dto.py` is named `<Something>DTO`.** The suffix marks data that crosses a boundary; a Command or Query lives beside its use case and carries none.
+- **No module-level functions in a feature.** Behaviour is a method on the class that owns it, a pure helper a static method there. A class that only wraps a dict or string constants should be an enum or a value object.
+- **A class never names itself inside its own body.** A helper that calls a sibling helper is a `@classmethod` and goes through `cls`; `@staticmethod` is for leaf helpers that call nothing else on the class.
 
-## Common commands
+## Use cases and transactions
 
-Tasks are run with [`just`](https://github.com/casey/just).
+- **A use case is a class with `execute(Command | Query)`**{% if has_postgres %} that owns the transaction (`async with self._uow:`){% endif %}. Entry points call it and return its DTO.
+- **A use case knows no infrastructure.** It imports its feature's DTOs and `protocols.py` and `shared`; import-linter forbids `infra/`, `platform`{% if has_postgres %} and `sqlalchemy`{% endif %} there.
+- **A use case never calls a use case.** Shared logic is a plain component{% if has_postgres %} with no transaction of its own{% endif %}.
+{%- if has_workers %}
+- **Enqueue-only work says so:** use case `Request…`, dispatcher method `request_…`.
+{%- endif %}
+{%- if has_postgres %}
+- **No network I/O inside a transaction.** A read outside `async with uow` opens one that stays open, so give reads their own short unit of work before a download or a slow external call.
+- **`commit()` lives only in the unit of work** (`platform/db/uow.py`); `tools/check_commits.py` enforces it.
+{%- endif %}
 
-- Run locally: `just run`
-{% if include_tests %}
-- Run tests: `just test`
-{% endif %}
-{% if include_pre_commit -%}
-- Run pre-commit: `just pre-commit`
-{% endif -%}
+## Dependencies between features
+
+- **Code lives in the feature that owns the data.**{% if has_postgres %} A repository touches only its own tables.{% endif %} Others ask through a protocol the owner declares and get a DTO.
+- **An implementation kept in a consumer is named by its role there** (`source.py`, `routing.py`), not after the other feature or the vendor.
+- **Protocols live in `protocols.py`,** dispatcher protocols included. The implementation inherits its protocol and is registered with `provide_all(WithParents[Impl], ...)`; no `alias(...)` lists.
+{%- if has_workers %}
+- **Features never enqueue.** They take a dispatcher protocol; the TaskIQ implementation sits beside its task in `workers/tasks/<entity>.py`, is provided by `DispatchProvider`, and raises `UnavailableError` when the broker is unreachable. `features/pings` is the worked example.
+{%- endif %}
+- **Core is named by role, the implementation by vendor.** A temporary transport never names a core concept.
+- **One dishka container wires everything** (`src/{{ package_name }}/di/`). A new provider class goes in `di/providers.py` and into `make_container`; providers that belong to an entry point ({% if has_workers %}`workers/providers.py`{% else %}a `providers.py` beside it{% endif %}) are passed to `make_container(...)` by that entry point.
+- **Use DI everywhere.** {% if has_postgres %}Repositories, units of work, use cases{% else %}Use cases{% endif %}, infra implementations and vendor clients come from the container; feature code{% if has_api %}, routers{% endif %}{% if has_workers %}, tasks{% endif %} and the CLI never construct them. A dependency that needs runtime input is built by a factory the container provides. Only DTOs, value objects and exceptions are built inline.
+{%- if has_api %}
+- **Routers use `DishkaRoute` + `FromDishka[...]`.** `Depends` is only for HTTP guards and query parsing.
+{%- endif %}
+{%- if has_workers %}
+- **Tasks use `@inject(patch_module=True)` + `FromDishka[...]`.**
+{%- endif %}
+
+## Typing and naming
+
+- **Everything is annotated;** `typing.Any` as an annotation is a ruff error.
+- **Typed boundaries.**{% if has_api %} `Schema.to_input()` returns a frozen `<Entity>InputDTO`, `Schema.to_updates()` a frozen `<Entity>UpdatesDTO(PartialUpdateDTO)` with `UNSET` defaults.{% endif %}{% if has_postgres %} Repositories take and return DTOs, never `**kwargs`.{% endif %}
+{%- if has_postgres %}
+- **An ORM row never leaves its repository.**
+{%- endif %}
+- **A named object over a bare collection.** Data with a meaning is a frozen dataclass with named fields and methods, not a `dict[K, V]`, a tuple or a list of pairs passed around. A `dict` is fine as a local lookup inside one method.
+- **Enums over string literals, key dataclasses over tuples,** an accessor over `getattr(obj, name)`.
+- **Classes are role nouns, methods are verbs.**
+- **A lookup that must exist** is `get_required(...)`, which raises `NotFoundError`. No `X | None` when absence is an error.
+
+## Errors, logging, metrics
+
+- **Feature code raises a `DomainError` subclass** (`{{ package_name }}.shared.errors`){% if has_api %}; `api/errors.py` maps it to a status. `HTTPException` outside `api/` is a ruff error{% endif %}.
+- **`infra/` translates vendor errors** (`raise ... from exc`). A use case imports no `sqlalchemy`, `httpx` or other driver.
+- **No `except Exception`.** Catch what the code expects; the rest fails the request{% if has_workers %} or task, where it is retried and visible{% endif %}.
+- **A `DomainError` message is user-facing copy:** a full sentence that says what happened and, when the user can act, the next step. Never a status code or a field name.
+- **Logs:** `event` is `<domain>.<action>` and never changes once it exists; durations are `duration_ms`. One summary line per unit of work. Never log payloads or secrets.
+{%- if has_metrics %}
+- **Metrics:** `{{ package_name }}_` prefix, base units, bounded label values.
+{%- endif %}
+- **Settings** are read through `{{ package_name }}.config`; `os.getenv` and `os.environ` are ruff errors.
+{%- if has_api %}
+
+## API
+
+- **Router module:** plural for a REST resource, matching the URL (`users.py` ↔ `/users`); singular for an action or view (`auth.py`). Register it in `setup_routers` (`api/boot.py`).
+- **Routers return DTOs:** `return await use_case.execute(...)`, `response_model` does the mapping. No `model_validate`.
+- **Wire variants** are discriminated unions, one model per variant.
+- **Guards are dependencies,** declared once on the router when every route needs them.
+{%- endif %}
+{%- if has_workers %}
+
+## TaskIQ
+
+- **All deferred work goes through TaskIQ.**
+- **One broker per queue** in `workers/app.py`, named `broker_<queue>` and listed in `BROKERS`.
+- **Renaming or deleting a task strands its messages** and stalls the consumer. Keep a forwarding shim under the old `task_name` on the same queue for one release.
+- **Heavy tasks carry two timeouts:** the TaskIQ `timeout` label and the client timeout of the call inside.
+- **Retries are opt-in by exception type:** `RETRYABLE_EXCEPTIONS` in `workers/app.py` lists the transient ones; deterministic failures fail fast.
+{%- endif %}
+{%- if has_stream %}
+
+## FastStream
+
+- **Subscribers live in `stream/subscribers/<topic>.py`** and expose `build_router()`; `stream/app.py` includes it into the broker.
+- **A subscriber is an entry point,** like a router or a task: it parses the message, calls a use case and returns its result.
+{%- endif %}
+{%- if has_bot %}
+
+## Telegram bot
+
+- **Handlers live in `bot/routers/<topic>.py`** and expose `build_router()`; register it in `bot/routers/__init__.py`. Routers are built fresh per dispatcher because aiogram attaches a router to one parent only.
+- **Handlers take dependencies with `@inject` + `FromDishka[...]`** and call use cases; they hold no business logic.
+- **Updates arrive through `POST /telegram`** (`api/routers/telegram.py`), guarded by the webhook secret.
+{%- endif %}
+{%- if has_postgres %}
+
+## SQL
+
+- **SQLAlchemy Core with typed columns** (`User.id`), `.in_(...)` for lists.
+- **`text()` only where Core cannot express it,** and only in `repo.py` or a migration.
+- **No f-string SQL.** Bind every value; the only interpolation allowed is an identifier from a whitelisted enum.
+
+## Migrations
+
+- **A new models module is imported in `platform/db/models.py`** (the registry), or autogenerate will not see its tables.
+- **Create with `just migration new "<message>"`** and keep one head (`just migration check`).
+- **Trim the autogenerated file by hand;** keep only what the change needs.
+- **Write `downgrade` too,** and backfill in the same migration that adds a column the code reads.
+- **The migration runs before the new code starts.** Check that the previous release still works against the new schema, or say in the PR that it does not.
+{%- endif %}
+
+## Layout
+
+`src/{{ package_name }}/` is the only package (`from {{ package_name }}.…`).
+
+- `config.py` — settings, one `BaseSettings` class per concern.
+- `cli.py` — the single entry point: `python -m {{ package_name }} <command>`.
+- `di/` — the dishka container and its providers.
+- `features/` — domain packages (see above).
+- `integrations/` — vendor clients: the vendor's wire shape and transport, nothing about the domain.
+- `platform/` — shared technical infrastructure that knows no feature: logging{% if has_metrics %}, metrics{% endif %}{% if has_postgres %}, db{% endif %}{% if has_redis %}, redis{% endif %}{% if has_workers %}, TaskIQ middlewares{% endif %}{% if has_templating %}, templating{% endif %}.
+- `shared/` — the `DomainError` tree{% if has_users %}, `PartialUpdateDTO`, `BaseRepository`{% endif %}{% if has_postgres %}, `TransactionManager`{% endif %}.
+{%- if has_api %}
+- `api/` — routers, wire schemas, middleware, error mapping.
+{%- endif %}
+{%- if has_bot %}
+- `bot/` — aiogram routers, keyboards, callbacks and the dispatcher provider.
+{%- endif %}
+{%- if has_stream %}
+- `stream/` — the FastStream app and its subscribers.
+{%- endif %}
+{%- if has_workers %}
+- `workers/` — brokers and the scheduler in `app.py`, tasks in `tasks/<entity>.py`.
+{%- endif %}
+
+Import-linter enforces the direction: entry points → `di` → `features` → `integrations` → `shared` / `platform` / `config`.{% if has_postgres %} `platform` never imports a feature, with one written exception: the model registry `platform/db/models.py` imports each feature's `infra/models.py` so Alembic sees the whole schema. Nothing else may be added to that exception.{% endif %}
+
+## Audit findings
+
+Show them as a top-level block before implementing; the user decides what is fixed now.
+
+> ⚠️ **Audit findings — `<module-or-feature>`**
+>
+> - `[critical]` <description> — `path/to/file.py:line`
+> - `[perf]` <description> — `path/to/file.py:line`
+> - `[nit]` <description> — `path/to/file.py:line`
+>
+> Address now, defer, or skip?
+
+Look for:
+
+- **Authorization** — guards are present; an ID from the URL or body is checked against what the caller may see.
+{%- if has_postgres %}
+- **SQL safety** — no interpolated SQL.
+- **Performance** — N+1, sync calls in async paths, a new filter without an index.
+- **Transactions** — one open across network I/O, races on shared state.
+{%- else %}
+- **Performance** — sync calls in async paths.
+{%- endif %}
+- **Errors** — broad `except`, swallowed errors, secrets in logs.
+- **Shape** — anything that breaks the package, use-case or dependency rules above.
+- **DI** — a {% if has_postgres %}repository, unit of work, {% endif %}use case or client constructed by hand instead of injected.

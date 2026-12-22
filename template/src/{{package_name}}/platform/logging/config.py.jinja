@@ -1,0 +1,99 @@
+import logging.config
+
+import structlog
+from structlog.typing import EventDict, Processor, WrappedLogger
+
+from {{ package_name }}.config import LoggingMode, Settings
+
+
+class StaticFields:
+    def __init__(self, service: str, env: str) -> None:
+        self._service = service
+        self._env = env
+
+    def __call__(
+        self, logger: WrappedLogger, method_name: str, event_dict: EventDict
+    ) -> EventDict:
+        event_dict.setdefault("service", self._service)
+        event_dict.setdefault("env", self._env)
+        return event_dict
+
+
+def _add_message_field(
+    logger: WrappedLogger, method_name: str, event_dict: EventDict
+) -> EventDict:
+    if "message" not in event_dict and "event" in event_dict:
+        event_dict["message"] = event_dict["event"]
+    return event_dict
+
+
+def build_logging_config(app: Settings) -> dict[str, object]:
+    level = app.logging.level.upper()
+    structured = app.logging.mode is LoggingMode.STRUCTURED
+    processors: list[Processor] = [
+        structlog.stdlib.add_logger_name,
+        structlog.stdlib.add_log_level,
+        structlog.stdlib.PositionalArgumentsFormatter(),
+        structlog.processors.TimeStamper(fmt="iso", utc=True, key="timestamp"),
+    ]
+    if structured:
+        processors += [
+            StaticFields(app.service_name, app.environment.value),
+            _add_message_field,
+        ]
+    renderer: Processor = (
+        structlog.processors.JSONRenderer()
+        if structured
+        else structlog.dev.ConsoleRenderer(colors=False)
+    )
+
+    structlog.configure(
+        processors=[
+            structlog.contextvars.merge_contextvars,
+            structlog.stdlib.filter_by_level,
+            *processors,
+            structlog.stdlib.ProcessorFormatter.wrap_for_formatter,
+        ],
+        logger_factory=structlog.stdlib.LoggerFactory(),
+        wrapper_class=structlog.stdlib.BoundLogger,
+        cache_logger_on_first_use=True,
+    )
+
+    own_handler = {"handlers": ["stdout"], "level": level, "propagate": False}
+    return {
+        "version": 1,
+        "disable_existing_loggers": False,
+        "formatters": {
+            "default": {
+                "()": "structlog.stdlib.ProcessorFormatter",
+                "foreign_pre_chain": processors,
+                "processors": [
+                    structlog.stdlib.ProcessorFormatter.remove_processors_meta,
+                    structlog.processors.format_exc_info,
+                    renderer,
+                ],
+            },
+        },
+        "handlers": {
+            "stdout": {
+                "class": "logging.StreamHandler",
+                "stream": "ext://sys.stdout",
+                "formatter": "default",
+            },
+        },
+        "root": {"handlers": ["stdout"], "level": level},
+        "loggers": {
+            "{{ package_name }}": own_handler,
+{%- if has_api %}
+            "uvicorn": own_handler,
+            "uvicorn.error": own_handler,
+            # dictConfig re-enables children of a configured logger; requests
+            # are logged once, by RequestLoggingMiddleware.
+            "uvicorn.access": {"handlers": [], "propagate": False},
+{%- endif %}
+        },
+    }
+
+
+def configure_logging(app: Settings) -> None:
+    logging.config.dictConfig(build_logging_config(app))

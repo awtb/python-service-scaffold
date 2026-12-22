@@ -1,346 +1,199 @@
-{%- set included_items -%}
-- CLI entrypoint in `{{ package_name }}/__main__.py`
-{% if include_http_runtime -%}
-- HTTP runtime in `{{ package_name }}/runtimes/http/`
-{% endif -%}
-{% if include_tg_bot_runtime and include_http_runtime -%}
-- Telegram bot component in `{{ package_name }}/runtimes/tg_bot/`
-{% endif -%}
-{% if include_stream_runtime and include_redis_integration -%}
-- Stream runtime in `{{ package_name }}/runtimes/stream/`
-{% endif -%}
-{% if include_postgresql_integration -%}
-- PostgreSQL integration in `{{ package_name }}/infra/db/`
-{% endif -%}
-{% if include_redis_integration -%}
-- Redis integration in `{{ package_name }}/infra/redis/`
-{% endif -%}
-{% if include_templating_component -%}
-- Templating component in `{{ package_name }}/infra/templating/`
-{% endif -%}
-{% if include_users_feature and include_postgresql_integration -%}
-- Users feature in `{{ package_name }}/features/users/`
-{% endif -%}
-{% if include_tests -%}
-- Generated tests in `tests/`
-{% endif -%}
-{%- endset -%}
-{%- set quick_start_extras -%}
-{% if include_tests -%}
-Run tests:
-
-```bash
-just test
-```
-{% endif -%}
-{% if include_http_runtime or include_redis_integration -%}
-Run with Docker:
-
-```bash
-docker compose up --build
-```
-{% endif -%}
-{%- endset -%}
-{%- set project_map_tests -%}
-{% if include_tests -%}
-- `tests/unit/` contains isolated component checks
-- `tests/integration/` contains runtime or infrastructure integration checks
-- `tests/e2e/` contains HTTP API behavior checks
-{% endif -%}
-{%- endset -%}
-{%- set enabled_blocks -%}
-{% if include_http_runtime -%}
-### HTTP Runtime
-
-The HTTP runtime lives in `{{ package_name }}/runtimes/http/`.
-
-It exposes:
-
-- `GET /internal/healthcheck`
-- `GET /internal/metrics`
-{% if include_tg_bot_runtime and include_http_runtime -%}
-- `POST /telegram`
-{% endif -%}
-
-Run it through the CLI:
-
-```bash
-uv run python -m {{ package_name }} http --reload
-```
-
-Use `WORKERS_COUNT` to control uvicorn worker count in non-reload mode.
-{% endif -%}
-{% if include_tg_bot_runtime and include_http_runtime -%}
-### Telegram Bot Component
-
-The Telegram bot dispatcher and handlers live in `{{ package_name }}/runtimes/tg_bot/`.
-
-Webhook updates are accepted by the HTTP runtime at `POST /telegram`.
-
-Configure:
-
-- `TELEGRAM_BOT_TOKEN`
-- `TELEGRAM_WEBHOOK_URL`
-
-The starter bot includes `/start`, `/ping`, and a small inline callback flow.
-{% endif -%}
-{% if include_stream_runtime and include_redis_integration -%}
-### Stream Runtime
-
-The stream runtime lives in `{{ package_name }}/runtimes/stream/`.
-
-It uses Redis as its broker transport and currently includes a simple ping subscriber.
-
-Run it directly:
-
-```bash
-uv run python -m {{ package_name }} stream
-```
-
-Or expose its ASGI wrapper:
-
-```bash
-uv run uvicorn {{ package_name }}.runtimes.stream.app:build_asgi_app --factory
-```
-
-Configure:
-
-- `REDIS_URL`
-- `STREAM_PING_STREAM`
-{% endif -%}
-{% if include_templating_component -%}
-### Templating Component
-
-The templating adapter lives in `{{ package_name }}/infra/templating/`.
-
-Its protocol lives in `{{ package_name }}/protocols/templating/`.
-
-The sample template is:
-
-- `{{ package_name }}/infra/templating/templates/greeting.jinja`
-
-The generated renderer uses Jinja and exposes an async `render(...)` interface.
-{% endif -%}
-{% if include_redis_integration -%}
-### Redis Integration
-
-Redis helpers live in `{{ package_name }}/infra/redis/`.
-
-Redis-facing protocols live in `{{ package_name }}/protocols/redis/`.
-
-Configure:
-
-- `REDIS_URL`
-{% endif -%}
-{% if include_postgresql_integration -%}
-### PostgreSQL Integration
-
-Database code lives in `{{ package_name }}/infra/db/`.
-
-Alembic migrations live in `alembic/`.
-
-Configure:
-
-- `DB_HOST`
-- `DB_PORT`
-- `DB_NAME`
-- `DB_USER`
-- `DB_PASSWORD`
-- `DB_DRIVER`
-- `DB_DRIVER_SYNC`
-
-Runtime access uses SQLAlchemy `AsyncSession`.
-
-The generated `justfile` also includes:
-
-- `just migrate`
-- `just downgrade -1`
-- `just revision "add_users_table"`
-- `just revision-autogenerate "add_users_table"`
-- `just current`
-- `just history`
-{% endif -%}
-{% if include_tests -%}
-### Test Suite
-
-Generated tests live under `tests/`.
-
-HTTP API checks live under `tests/e2e/`.
-Shared test fixtures and setup helpers live under `tests/support/`.
-{% if include_http_runtime -%}
-HTTP variants expose a shared FastAPI `TestClient` fixture for route-level checks.
-{% endif -%}
-{% if include_postgresql_integration -%}
-PostgreSQL variants also configure a disposable testcontainer-backed database fixture for `tests/integration/` and database-backed `tests/e2e/`.
-{% endif -%}
-{% endif -%}
-{% if include_users_feature and include_postgresql_integration -%}
-### Users Feature
-
-The ready-to-use users feature lives in `{{ package_name }}/features/users/`.
-
-Use-case DTOs live in `{{ package_name }}/features/users/dto.py`.
-Feature-local interfaces live in `{{ package_name }}/features/users/protocols.py`.
-Database record models stay in `{{ package_name }}/infra/db/models/`.
-
-{% if include_http_runtime -%}
-The HTTP runtime also exposes:
-
-- `POST /auth/token`
-- `GET /users/me`
-- `GET /users`
-- `GET /users/{user_id}`
-
-Authentication uses an OAuth2 password grant-compatible form endpoint that returns JWT bearer tokens.
-
-Configure:
-
-- `JWT_SECRET_KEY`
-- `JWT_ALGORITHM`
-- `JWT_ACCESS_TOKEN_EXPIRE_MINUTES`
-{% endif -%}
-{% endif -%}
-{%- endset -%}
-{%- set no_runtime_section -%}
-{% if not include_http_runtime and not (include_stream_runtime and include_redis_integration) -%}
-## No Runtime Enabled
-
-This variant does not include an HTTP or stream runtime.
-
-The default entrypoint is the CLI app in `{{ package_name }}/runtimes/cli/`.
-Add a runtime under `{{ package_name }}/runtimes/` and register it in the CLI when you need one.
-{% endif -%}
-{%- endset -%}
-{%- set pre_commit_section -%}
-{% if include_pre_commit -%}
-## Pre-commit
-
-Install hooks:
-
-```bash
-just hooks
-```
-
-Run all hooks:
-
-```bash
-just pre-commit
-```
-{% endif -%}
-{%- endset -%}
+{%- set has_infra = has_postgres or has_redis or has_workers -%}
 # {{ project_name }}
 
 {{ project_description }}
 
-## What This Project Includes
+Generated from [python-service-scaffold](https://github.com/awtb/python-service-scaffold). The conventions the code follows are in [`AGENTS.md`](AGENTS.md){% if include_tests %} and [`tests/AGENTS.md`](tests/AGENTS.md){% endif %}.
 
-This project was generated from small, explicit building blocks.
+## Quick start
 
-Enabled in this variant:
-
-{{ included_items | trim }}
-
-## Blocks vs Code Layout
-
-This README uses two different views of the project:
-
-1. Enabled blocks: what was selected when this project was generated
-2. Code layout: where the generated code lives inside the package
-
-They are related, but they are not the same thing.
-
-Examples:
-
-- the HTTP runtime is a block, and its code lives under `{{ package_name }}/runtimes/http/`
-- the PostgreSQL integration is a block, and its code lives mostly under `{{ package_name }}/infra/db/`
-- the templating component is a block, and its code lives under `{{ package_name }}/infra/templating/` and `{{ package_name }}/protocols/templating/`
-- the users feature is a block, and its code lives under `{{ package_name }}/features/users/`
-
-## Quick Start
-
-Tasks are run with [`just`](https://github.com/casey/just) (`brew install just`, or see the install docs).
-
-Install dependencies:
+Requires Python {{ python_version }}, [uv](https://docs.astral.sh/uv/), [just](https://github.com/casey/just){% if has_compose or include_tests and has_infra %} and Docker{% endif %}.
 
 ```bash
-just install
+git init                # the pre-commit hooks need a repository
+just install            # uv sync + pre-commit install; creates uv.lock, commit it
+{%- if has_infra or has_users or has_bot %}
+cp .env.example .env    # then fill in the empty values
+{%- endif %}
+{%- if has_infra %}
+just infra up           # {{ ((["Postgres"] if has_postgres else []) + (["Redis"] if has_redis else []) + (["RabbitMQ"] if has_workers else [])) | join(" + ") }}
+{%- endif %}
+{%- if has_postgres %}
+just migration up       # alembic upgrade head
+{%- endif %}
+{%- if has_users %}
+just create-user you@example.com "You"
+{%- endif %}
+{%- if has_api %}
+just start api          # API on :8000 with auto-reload
+{%- endif %}
+{%- if has_workers %}
+just start worker       # TaskIQ worker for the default queue (separate terminal)
+{%- endif %}
+{%- if has_stream %}
+just start stream       # FastStream subscribers (separate terminal)
+{%- endif %}
 ```
+{%- if has_api %}
 
-Run the project:
+- API: `http://localhost:8000`; Swagger at `/docs`, probes at `/health` and `/version`, Prometheus at `/metrics`
+{%- endif %}
+{%- if has_compose and (has_api or has_workers or has_stream) %}
+
+To run everything in Docker instead: `just stack up` (builds the image and starts `compose.dev.yml`).
+{%- endif %}
+
+## Common tasks
+
+Run `just` with no arguments to list every recipe.
+
+| recipe | does |
+|:---|:---|
+| `just install` | `uv sync` + install the git hooks |
+| `just lint` | `pre-commit run --all-files`: ruff, mypy, import-linter{% if has_postgres %}, commit sites, alembic head{% endif %} |
+{%- if include_tests %}
+| `just test` | full suite, xdist, branch coverage with an 80% gate |
+| `just test-feature <path>` | focused run without the coverage gate |
+{%- endif %}
+{%- if has_compose %}
+| `just stack up` \| `down` | start / stop the whole stack in Docker |
+{%- endif %}
+{%- if has_infra %}
+| `just infra up` \| `down` | start / stop only the infrastructure, for host-based development |
+{%- endif %}
+{%- if has_postgres %}
+| `just migration up` \| `down` \| `new "<msg>"` \| `check` | apply, revert, autogenerate, or verify a single head |
+{%- endif %}
+{%- if has_api or has_workers or has_stream %}
+| `just start <component>` | run {{ ((["`api`"] if has_api else []) + (["`worker`", "`scheduler`"] if has_workers else []) + (["`stream`"] if has_stream else [])) | join(", ") }} on the host |
+{%- endif %}
+{%- if has_users %}
+| `just create-user <email> <name>` | create a user (prompts for the password) |
+{%- endif %}
+| `just bump <part>` | bump the version: `major`, `minor` or `patch` |
+
+## CLI
+
+`python -m {{ package_name }} <command>` is the single entry point for every runtime; the compose file and the `just start` recipes call it.
+
+| command | purpose |
+|:---|:---|
+| `version` | print the service version |
+{%- if has_api %}
+| `api` | FastAPI HTTP server (uvicorn). Flags: `--host`, `--port`, `--workers N`, `--reload` |
+{%- endif %}
+{%- if has_workers %}
+| `taskiq-worker --queue=<name>` | TaskIQ worker for one queue. Flag: `--max-async-tasks` |
+| `taskiq-scheduler` | TaskIQ scheduler for cron-style periodic tasks |
+{%- endif %}
+{%- if has_stream %}
+| `stream` | FastStream subscribers |
+{%- endif %}
+{%- if has_users %}
+| `create-user` | create a user (interactive password prompt) |
+{%- endif %}
+
+## Layout
+
+```
+src/{{ package_name }}/
+  cli.py            # single entry point
+  config.py         # settings
+  di/               # dishka container and providers
+  features/         # one package per domain entity: dto, protocols, infra/, use_cases/
+  integrations/     # vendor clients
+  platform/         # logging{% if has_metrics %}, metrics{% endif %}{% if has_postgres %}, db{% endif %}{% if has_redis %}, redis{% endif %}{% if has_workers %}, taskiq{% endif %}{% if has_templating %}, templating{% endif %}
+  shared/           # DomainError tree{% if has_users %}, PartialUpdateDTO, BaseRepository{% endif %}{% if has_postgres %}, TransactionManager{% endif %}
+{%- if has_api %}
+  api/              # FastAPI app, routers, schemas, middleware, error mapping
+{%- endif %}
+{%- if has_bot %}
+  bot/              # aiogram routers, keyboards, callbacks
+{%- endif %}
+{%- if has_stream %}
+  stream/           # FastStream app and subscribers
+{%- endif %}
+{%- if has_workers %}
+  workers/          # TaskIQ brokers, scheduler, tasks
+{%- endif %}
+{%- if has_postgres %}
+migrations/           # Alembic revisions
+tools/                # repository checks run by `just lint`
+{%- endif %}
+{%- if include_tests %}
+tests/                # fixtures/, factories/, test_features/
+{%- endif %}
+```
+{%- if has_api %}
+
+## HTTP API
+
+Built in `api/app.py:build_app`. Versioned routers are mounted under `/v1` in `api/boot.py`; probes stay at the root.
+{%- if has_users %}
+
+| route | purpose |
+|:---|:---|
+| `POST /v1/auth/token` | OAuth2 password grant; `username` is the email. Returns a bearer JWT |
+| `GET /v1/users/me` | the signed-in user |
+| `GET /v1/users` · `POST /v1/users` | list (paged) and create |
+| `GET /v1/users/{user_id}` | read |
+| `PATCH` · `DELETE /v1/users/{user_id}` | update or delete your own account; another user's id is refused |
+
+Every `/v1/users` route needs the bearer token. There are no roles: any signed-in user can list and create users, and each user changes only their own account. Create the first user with `just create-user`.
+{%- endif %}
+{%- if has_workers %}
+
+`POST /v1/pings` enqueues the example `answer_ping` task.
+{%- endif %}
+{%- endif %}
+{%- if has_workers %}
+
+## Background work
+
+TaskIQ on RabbitMQ. Brokers and the scheduler live in `workers/app.py`, tasks in `workers/tasks/`. `features/pings` shows the full path: a use case asks a dispatcher protocol, the TaskIQ implementation next to the task enqueues it, a worker runs it.
+
+Each worker exposes Prometheus metrics on `TASKIQ_METRICS_PORT` (default 9000). Run one worker process per container and scale with replicas.
+{%- endif %}
+{%- if has_stream %}
+
+## Stream runtime
+
+FastStream on Redis streams. The example subscriber in `stream/subscribers/ping.py` reads `STREAM_PING_STREAM` and publishes its answer to `STREAM_PONG_STREAM`.
+{%- endif %}
+{%- if has_bot %}
+
+## Telegram bot
+
+aiogram handlers live in `bot/`. The API registers the bot commands and the webhook on startup and receives updates at `POST /telegram`.
+
+Set `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_URL` (the public URL of `/telegram`) and, recommended, `TELEGRAM_WEBHOOK_SECRET`: Telegram then sends it with every update and the API rejects requests without it.
+{%- endif %}
+{%- if has_templating %}
+
+## Templating
+
+`TemplateRenderer` (`shared/templating.py`) is implemented with Jinja in `platform/templating/`; templates live in `platform/templating/templates/`. Ask the container for `TemplateRenderer`.
+{%- endif %}
+{%- if has_postgres %}
+
+## Database
+
+SQLAlchemy 2 (async, asyncpg) with Alembic migrations in `migrations/`. Each feature keeps its ORM models in `infra/models.py`; import every models module in `platform/db/models.py`, the registry Alembic loads, so autogenerate sees it. Besides that registry, `platform/db/` holds the declarative `Base`, the session and the unit of work.
+
+Migration files are named `YYYY-MM-DD_<revision>_<slug>.py` and the graph must keep a single head; `just lint` checks both.
+{%- endif %}
+{%- if include_tests %}
+
+## Tests
+
+Integration tests through real entry points{% if has_infra %}, with {{ ((["Postgres"] if has_postgres else []) + (["RabbitMQ"] if has_workers else []) + (["Redis"] if has_redis else [])) | join(", ") }} started by Testcontainers (Docker must be running){% endif %}. The rules are in `tests/AGENTS.md`.
 
 ```bash
-just run
+just test
+just test-feature tests/test_features -k probes
 ```
-{% if quick_start_extras | trim %}
+{%- endif %}
 
-{{ quick_start_extras | trim }}
-{% endif %}
+## Versioning
 
-## Where To Start
-
-Read and edit these areas first:
-
-- `{{ package_name }}/runtimes/` for transport-specific wiring and entrypoints
-- `{{ package_name }}/features/` for business use cases and feature logic
-- `{{ package_name }}/infra/` for technical adapters such as logging, database, Redis, or templating
-- `{{ package_name }}/dto/` for shared DTOs such as pagination
-- `{{ package_name }}/protocols/` for interfaces shared across layers
-
-As a rule:
-
-- put runtime code in `runtimes/`
-- put business logic in `features/`
-- put adapters and infrastructure wiring in `infra/`
-- put shared data shapes in `dto/`
-- keep runtime-specific code out of business features when a protocol is enough
-
-Within a feature package, prefer:
-
-- `dto.py` for use-case input/output data that crosses feature boundaries
-- `protocols.py` for feature-local interfaces
-
-Keep the boundary strict:
-
-- DTOs describe use-case inputs and outputs
-- protocols describe collaborator behavior required by the use case
-- use cases translate between DTOs and protocols
-
-This scaffold does not generate a separate business `models` layer by default.
-Persistence models stay under `infra/db/models/`, transport schemas stay inside runtimes, and application data shapes live in DTOs.
-
-## Project Map
-
-The generated project is intentionally small:
-
-- `{{ package_name }}/runtimes/` contains runnable entrypoints and transport wiring
-- `{{ package_name }}/features/` contains business capabilities
-- `{{ package_name }}/infra/` contains infrastructure adapters
-- `{{ package_name }}/dto/` contains shared DTOs
-- `{{ package_name }}/protocols/` contains interfaces used across layers
-{% if project_map_tests | trim %}
-{{ project_map_tests | trim }}
-{% endif %}
-
-These packages are the fixed structure of the project.
-The enabled blocks are placed into this structure.
-
-## Enabled Blocks
-
-{{ enabled_blocks | trim }}
-{% if no_runtime_section | trim %}
-
-{{ no_runtime_section | trim }}
-{% endif %}
-
-## Next Steps
-
-Common first changes:
-
-1. Add or replace feature code under `{{ package_name }}/features/`.
-2. Remove blocks you do not need, or replace scaffolded examples with real logic.
-3. Add runtime routes, commands, or subscribers that call feature-level code.
-4. Extend infrastructure adapters only when your business code actually needs them.
-{% if pre_commit_section | trim %}
-
-{{ pre_commit_section | trim }}
-{% endif %}
+The version lives in `pyproject.toml` and is read at runtime through package metadata (`{{ package_name }}.__version__`{% if has_api %}, `/version`, the OpenAPI schema{% endif %}). `just bump patch|minor|major` rewrites it together with `uv.lock`; keep the bump in its own commit.

@@ -1,0 +1,20 @@
+from dataclasses import dataclass
+from uuid import UUID
+
+from {{ package_name }}.features.users.dto import UserDTO
+from {{ package_name }}.features.users.protocols import (
+    UserRepositoryProtocol,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class GetUserQuery:
+    user_id: UUID
+
+
+class GetUser:
+    def __init__(self, users: UserRepositoryProtocol) -> None:
+        self._users = users
+
+    async def execute(self, query: GetUserQuery) -> UserDTO:
+        return await self._users.get_required(query.user_id)

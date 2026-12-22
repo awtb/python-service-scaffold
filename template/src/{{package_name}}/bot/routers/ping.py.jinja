@@ -1,0 +1,33 @@
+from aiogram import F, Router
+from aiogram.filters import Command
+from aiogram.types import CallbackQuery, Message
+from dishka import FromDishka
+from dishka.integrations.aiogram import inject
+
+from {{ package_name }}.bot.callbacks.ping import PingCallback
+from {{ package_name }}.config import Settings
+
+
+@inject
+async def handle_ping(message: Message, app: FromDishka[Settings]) -> None:
+    await message.answer(f"pong:{app.service_name}:telegram")
+
+
+@inject
+async def handle_ping_callback(
+    callback: CallbackQuery,
+    callback_data: PingCallback,
+    app: FromDishka[Settings],
+) -> None:
+    await callback.answer("pong")
+    if callback.message is not None:
+        await callback.message.answer(f"pong:{app.service_name}:{callback_data.action}")
+
+
+def build_router() -> Router:
+    router = Router(name="bot_ping")
+    router.message.register(handle_ping, Command("ping"))
+    router.callback_query.register(
+        handle_ping_callback, PingCallback.filter(F.action == "ping")
+    )
+    return router

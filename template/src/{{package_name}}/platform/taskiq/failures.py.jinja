@@ -1,0 +1,20 @@
+from enum import StrEnum
+
+from {{ package_name }}.shared.errors import DomainError
+
+
+class FailureCategory(StrEnum):
+    TIMEOUT = "timeout"
+    NETWORK = "network"
+    DOMAIN = "domain"
+    INTERNAL = "internal"
+
+
+def classify_failure(error: BaseException | None) -> FailureCategory:
+    if isinstance(error, TimeoutError):
+        return FailureCategory.TIMEOUT
+    if isinstance(error, OSError):
+        return FailureCategory.NETWORK
+    if isinstance(error, DomainError):
+        return FailureCategory.DOMAIN
+    return FailureCategory.INTERNAL

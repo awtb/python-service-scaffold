@@ -1,0 +1,38 @@
+from time import perf_counter
+
+from fastapi import Request
+from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
+from starlette.responses import Response
+
+from {{ package_name }}.api.middleware.route import is_probe, route_template
+from {{ package_name }}.platform.metrics.http import (
+    http_request_duration_seconds,
+    http_requests,
+    http_requests_in_flight,
+    method_label,
+    status_class,
+)
+
+
+class RequestMetricsMiddleware(BaseHTTPMiddleware):
+    async def dispatch(
+        self, request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
+        if is_probe(request.url.path):
+            return await call_next(request)
+        method = method_label(request.method)
+        in_flight = http_requests_in_flight.labels(method=method)
+        in_flight.inc()
+        started_at = perf_counter()
+        status_code = 500
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+            return response
+        finally:
+            in_flight.dec()
+            labels = {"method": method, "route": route_template(request.scope)}
+            http_requests.labels(**labels, status_class=status_class(status_code)).inc()
+            http_request_duration_seconds.labels(**labels).observe(
+                perf_counter() - started_at
+            )

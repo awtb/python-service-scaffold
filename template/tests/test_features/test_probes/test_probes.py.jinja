@@ -1,0 +1,46 @@
+from httpx import AsyncClient
+
+from {{ package_name }} import __version__
+
+
+class TestProbes:
+    async def test_reports_healthy(self, http_client: AsyncClient) -> None:
+        response = await http_client.get("/health")
+
+        assert response.status_code == 200
+        assert response.json() == {"status": "healthy"}
+
+    async def test_reports_package_version(self, http_client: AsyncClient) -> None:
+        response = await http_client.get("/version")
+
+        assert response.json() == {"version": __version__}
+
+
+class TestRequestMetrics:
+    async def test_counts_request_by_route_and_status_class(
+        self, http_client: AsyncClient
+    ) -> None:
+        missing = await http_client.get("/missing")
+        metrics = await http_client.get("/metrics")
+
+        assert missing.status_code == 404
+        assert "X-Request-ID" in missing.headers
+        assert (
+            '{{ package_name }}_http_requests_total{method="GET",route="unmatched",status_class="4xx"}'
+            in metrics.text
+        )
+
+    async def test_does_not_meter_probes(self, http_client: AsyncClient) -> None:
+        await http_client.get("/health")
+        metrics = await http_client.get("/metrics")
+
+        assert 'route="/health"' not in metrics.text
+
+    async def test_groups_unknown_methods_under_one_label(
+        self, http_client: AsyncClient
+    ) -> None:
+        await http_client.request("INVENTED", "/missing")
+        metrics = await http_client.get("/metrics")
+
+        assert 'method="INVENTED"' not in metrics.text
+        assert 'method="other",route="unmatched"' in metrics.text

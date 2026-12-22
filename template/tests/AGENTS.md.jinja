@@ -1,0 +1,138 @@
+{%- set infra = (["PostgreSQL"] if has_postgres else []) + (["RabbitMQ"] if has_workers else []) + (["Redis"] if has_redis else []) -%}
+# Test rules
+
+These rules apply to every file under `tests/`.
+
+## What a test is here
+
+Write integration tests: exercise production code through its real entry point
+and verify observable behaviour.{% if infra %} {{ infra | join(", ") }} {{ "are real Testcontainers" if infra | length > 1 else "is a real Testcontainer" }}.{% endif %}
+Only systems outside the repository's control (provider APIs, email gateways,
+messengers) may be replaced, and only at their network boundary.
+
+Prefer the highest useful entry point:
+{% if has_api %}
+1. HTTP for API contracts.
+{%- endif %}
+{%- if has_workers %}
+1. `.kiq()` through real RabbitMQ for TaskIQ task contracts.
+{%- endif %}
+1. A direct call to a public use case, resolved from the container, for a local
+   invariant when a transport adds no behaviour to the scenario.
+
+Never invoke {% if has_api %}a route function, {% endif %}{% if has_workers %}a task function, {% endif %}{% if has_postgres %}a repository method as the test action, {% endif %}or a private helper. Do not mock internal use cases{% if has_postgres %}, repositories or
+database sessions{% endif %}.
+
+Every public feature needs a complete happy path from its entry point to
+durable state.{% if has_workers %} If a background task is part of the scenario, the test must
+prove that it executed; enqueueing is not success.{% endif %}
+{%- if infra %}
+
+## Infrastructure and isolation
+
+- Containers are session-scoped per xdist worker and their image versions are
+  pinned in `tests/fixtures/containers.py`. Take service addresses from the
+  `*_server` / `*_url` fixtures, never from a Testcontainers object.
+{%- if has_postgres %}
+- The template database is built by applying Alembic migrations; every test
+  gets its own clone. Never use `Base.metadata.create_all()` or hand-written
+  schema DDL.
+- Commit fixture data. Rollback-based isolation is forbidden because the code
+  under test uses its own sessions.
+{%- endif %}
+{%- if has_api %}
+- Every HTTP test runs the FastAPI lifespan (`http_client`).
+{%- endif %}
+{%- if has_workers %}
+- The real TaskIQ receiver runs as an asyncio task inside the pytest worker
+  (`taskiq_worker`).
+{%- endif %}
+- Tests must run safely with `pytest-xdist`. A test that needs serial execution
+  is an isolation defect.
+{%- endif %}
+
+## Dependency overrides
+
+- Fakes and test addresses go in through `di_overrides`, a list of dishka
+  providers applied on top of the production container.
+- A fixture that appends to `di_overrides` must run before the container is
+  built: list it before `container`{% if has_api %} / `http_client`{% endif %} in the test signature, or
+  make those fixtures depend on it.
+- Never patch a module attribute to swap a collaborator.
+{%- if has_workers %}
+
+## Background work
+
+- Start tasks with `.kiq()` on the real broker. Do not call the task function
+  and do not use `InMemoryBroker`.
+- Wait for a terminal state with `wait_for_state` and verify the durable
+  effect. Queue emptiness is not proof of completion.
+- Do not use `asyncio.sleep()` for synchronization. Polling has a deadline and
+  reads fresh state each time.
+{%- endif %}
+
+## Test data
+{% if has_users %}
+- Use Polyfactory for Pydantic schemas, dataclasses and SQLAlchemy models.
+  Factories build values; fixtures assemble relationships, persist and commit;
+  the test calls the action and makes the important assertions.
+- Reusable factories live in `tests/factories/<feature>/`, infrastructure
+  fixtures in `tests/fixtures/`. Feature fixtures stay beside the feature tests.
+{%- else %}
+- Infrastructure fixtures live in `tests/fixtures/`. Feature fixtures stay
+  beside the feature tests. When a feature needs generated data, add
+  Polyfactory factories under `tests/factories/<feature>/`.
+{%- endif %}
+- Do not hard-code arbitrary UUIDs, timestamps, emails or names; generate them.
+  A hand-written literal is for a value that matters to the outcome.
+- Prefer one fixture returning a small scenario dataclass over a tuple or a
+  test signature with many unrelated fixtures.
+- Express time boundaries relative to a captured `now`.
+
+## Structure and naming
+
+```text
+tests/
+  conftest.py
+  fixtures/
+  factories/<feature>/
+  test_features/test_<feature>/
+    conftest.py
+    test_<use_case>.py
+```
+
+- Group related scenarios in behaviour-oriented classes (`TestCreateUser`).
+  Test classes have no `__init__`, inheritance, shared mutable state or
+  ordering dependency.
+- Name tests `test_<observable_outcome>_when_<condition>`.
+- Parametrize only equivalent variants of one behaviour, each with a readable
+  `id`.
+- Import at module top. Keep `__init__.py` empty.
+- Do not add a directory, base class or helper for hypothetical reuse; extend
+  the layout after a second real use appears.
+
+## Scenario selection
+
+Choose only applicable scenarios; do not write a test for every branch:
+
+- complete happy path;
+- authorization boundary;
+- request validation and important business invariants;
+- idempotency and repeated delivery;
+- external failure, retry and terminal failure.
+
+## Assertions
+
+- Assert the command response, the public read API when one exists, and durable
+  state. Negative scenarios assert both the public failure and the absence of
+  forbidden downstream effects.
+- External fakes reject unmatched requests and never reach a live API.
+- No automatic reruns, unbounded waits, arbitrary sleeps or dependence on
+  collection order.
+
+## Execution
+
+- `just test` runs the suite with xdist and a global 80% branch-coverage gate.
+  Coverage is an outcome of meaningful scenarios, not a reason to assert
+  implementation details.
+- Run `just lint` after changing tests.

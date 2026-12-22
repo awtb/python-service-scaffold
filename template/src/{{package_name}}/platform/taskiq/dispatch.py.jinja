@@ -1,0 +1,41 @@
+import asyncio
+
+import structlog
+from aio_pika.exceptions import ChannelInvalidStateError
+from taskiq import AsyncTaskiqDecoratedTask, AsyncTaskiqTask
+from taskiq.exceptions import SendTaskError
+
+from {{ package_name }}.platform.logging.context import (
+    snapshot_context_labels,
+)
+
+logger = structlog.get_logger(__name__)
+
+TRANSIENT_KICK_ERRORS: tuple[type[Exception], ...] = (
+    SendTaskError,
+    ChannelInvalidStateError,
+)
+_ATTEMPTS = 4
+_BACKOFF_SECONDS = 0.2
+
+
+async def kiq_safe[R](
+    task: AsyncTaskiqDecoratedTask[..., R], *args: object, **kwargs: object
+) -> AsyncTaskiqTask[R]:
+    """Send a task with retries that survive aio_pika channel-state races.
+
+    aio_pika's RobustChannel is briefly invalid during a RabbitMQ reconnect
+    (aio_pika#668) and heals within a few hundred ms, so a short exponential
+    backoff covers the gap. The last attempt re-raises for the caller to map.
+    Log-context labels travel with the message so the worker logs correlate.
+    """
+    kicker = task.kicker().with_labels(**snapshot_context_labels())
+    for attempt in range(1, _ATTEMPTS):
+        try:
+            return await kicker.kiq(*args, **kwargs)
+        except TRANSIENT_KICK_ERRORS as exc:
+            logger.warning(
+                "kiq_safe.retry", task=task.task_name, attempt=attempt, exc_info=exc
+            )
+            await asyncio.sleep(_BACKOFF_SECONDS * 2**attempt)
+    return await kicker.kiq(*args, **kwargs)

@@ -1,0 +1,65 @@
+{%- set v1_routers = (["auth"] if has_users else []) + (["pings"] if has_workers else []) + (["users"] if has_users else []) -%}
+{%- if has_bot -%}
+from aiogram import Bot
+from dishka import AsyncContainer
+{% endif -%}
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from {{ package_name }}.api.middleware import (
+    RequestLoggingMiddleware,
+    RequestMetricsMiddleware,
+)
+from {{ package_name }}.api.routers import (
+{%- if has_users %}
+    auth,
+{%- endif %}
+{%- if has_workers %}
+    pings,
+{%- endif %}
+    probes,
+{%- if has_bot %}
+    telegram,
+{%- endif %}
+{%- if has_users %}
+    users,
+{%- endif %}
+)
+{%- if has_bot %}
+from {{ package_name }}.bot.commands import build_commands
+from {{ package_name }}.config import settings
+{%- endif %}
+
+
+def setup_middleware(app: FastAPI, *, cors_origins: list[str]) -> None:
+    app.add_middleware(RequestLoggingMiddleware)
+    app.add_middleware(RequestMetricsMiddleware)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_credentials="*" not in cors_origins,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+
+def setup_routers(app: FastAPI) -> None:
+{%- if v1_routers %}
+    for module in ({{ v1_routers | join(", ") }}{% if v1_routers | length == 1 %},{% endif %}):
+        app.include_router(module.router, prefix="/v1")
+{%- endif %}
+{%- if has_bot %}
+    app.include_router(telegram.router)
+{%- endif %}
+    app.include_router(probes.router)
+{%- if has_bot %}
+
+
+async def setup_bot(container: AsyncContainer) -> None:
+    bot = await container.get(Bot)
+    await bot.set_my_commands(build_commands())
+    await bot.set_webhook(
+        url=settings.telegram.webhook_url,
+        secret_token=settings.telegram.webhook_secret,
+    )
+{%- endif %}

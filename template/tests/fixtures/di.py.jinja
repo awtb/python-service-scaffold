@@ -1,0 +1,111 @@
+{%- set infra_overrides = (["db_override: None"] if has_postgres else []) + (["redis_client: Redis"] if has_redis else []) + (["telegram_api: RecordingSession"] if has_bot else []) -%}
+{%- set entry_providers = (["DispatchProvider()"] if has_workers else []) + (["BotProvider()"] if has_bot else []) + (["FastStreamProvider()"] if has_stream else []) -%}
+from collections.abc import AsyncIterator, Callable
+
+import pytest
+from dishka import AsyncContainer, Provider, Scope{% if has_postgres %}, provide{% endif %}
+{%- if has_workers %}
+from dishka.integrations.taskiq import ContainerMiddleware, setup_dishka
+{%- endif %}
+{%- if has_stream %}
+from dishka_faststream import FastStreamProvider
+{%- endif %}
+{%- if has_redis %}
+from redis.asyncio import Redis
+{%- endif %}
+{%- if has_postgres %}
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+{%- endif %}
+
+{% if has_bot -%}
+from {{ package_name }}.bot.providers import BotProvider
+{% endif -%}
+from {{ package_name }}.di.container import make_container
+{%- if has_workers %}
+from {{ package_name }}.workers.app import BROKERS
+from {{ package_name }}.workers.providers import DispatchProvider
+{%- endif %}
+{%- if has_bot %}
+
+from tests.fixtures.telegram import RecordingSession
+{%- endif %}
+{%- if has_postgres %}
+
+
+class DbOverride(Provider):
+    def __init__(self, session_maker: async_sessionmaker[AsyncSession]) -> None:
+        super().__init__()
+        self._session_maker = session_maker
+
+    @provide(scope=Scope.APP, override=True)
+    def session_factory(self) -> async_sessionmaker[AsyncSession]:
+        return self._session_maker
+{%- endif %}
+
+
+def _constant(value: object) -> Callable[[], object]:
+    def factory() -> object:
+        return value
+
+    return factory
+
+
+def override_instances(instances: dict[type, object]) -> Provider:
+    provider = Provider(scope=Scope.APP)
+    for dependency_type, instance in instances.items():
+        provider.provide(_constant(instance), provides=dependency_type, override=True)
+    return provider
+
+
+def entrypoint_providers() -> list[Provider]:
+    """Providers that production entry points add on top of `make_container`."""
+    return [{{ entry_providers | join(", ") }}]
+
+
+@pytest.fixture
+def di_overrides() -> list[Provider]:
+    return []
+{%- if has_postgres %}
+
+
+@pytest.fixture
+def db_override(
+    session_maker: async_sessionmaker[AsyncSession], di_overrides: list[Provider]
+) -> None:
+    di_overrides.append(DbOverride(session_maker))
+{%- endif %}
+
+
+@pytest.fixture
+async def container(
+    di_overrides: list[Provider],
+{%- for override in infra_overrides %}
+    {{ override }},
+{%- endfor %}
+) -> AsyncIterator[AsyncContainer]:
+    container = make_container(*entrypoint_providers(), *di_overrides)
+    try:
+        yield container
+    finally:
+        await container.close()
+{%- if has_workers %}
+
+
+@pytest.fixture
+async def worker_container(
+    container: AsyncContainer, taskiq_worker: None
+) -> AsyncIterator[AsyncContainer]:
+    previous = [(broker, list(broker.middlewares)) for broker in BROKERS.values()]
+    for broker in BROKERS.values():
+        broker.middlewares = [
+            middleware
+            for middleware in broker.middlewares
+            if not isinstance(middleware, ContainerMiddleware)
+        ]
+        setup_dishka(container, broker)
+    try:
+        yield container
+    finally:
+        for broker, middlewares in previous:
+            broker.middlewares = middlewares
+{%- endif %}

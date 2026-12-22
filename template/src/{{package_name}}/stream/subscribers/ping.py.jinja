@@ -1,0 +1,24 @@
+import structlog
+from dishka import FromDishka
+from dishka_faststream import inject
+from faststream.redis import RedisRouter
+
+from {{ package_name }}.config import Settings, settings
+
+logger = structlog.get_logger(__name__)
+
+
+@inject
+async def handle_ping(message: str, app: FromDishka[Settings]) -> str:
+    pong = f"pong:{app.service_name}:{message}"
+    logger.info("stream.ping_answered", pong=pong)
+    return pong
+
+
+def build_router() -> RedisRouter:
+    """Build a fresh router: a FastStream router belongs to one broker."""
+    router = RedisRouter()
+    publisher = router.publisher(stream=settings.stream.pong_stream)
+    subscriber = router.subscriber(stream=settings.stream.ping_stream)
+    subscriber(publisher(handle_ping))
+    return router

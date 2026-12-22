@@ -1,0 +1,21 @@
+from dishka import FromDishka
+from dishka.integrations.fastapi import DishkaRoute
+from fastapi import APIRouter, status
+
+from {{ package_name }}.api.schemas.pings import PingRequest
+from {{ package_name }}.features.pings.use_cases import (
+    RequestPing,
+    RequestPingCommand,
+)
+
+router = APIRouter(route_class=DishkaRoute, prefix="/pings", tags=["Pings"])
+
+
+@router.post(
+    "",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Request a ping",
+    description="Enqueue the `answer_ping` task; a worker logs the pong.",
+)
+async def request_ping(use_case: FromDishka[RequestPing], data: PingRequest) -> None:
+    await use_case.execute(RequestPingCommand(message=data.message))

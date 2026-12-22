@@ -1,0 +1,8 @@
+"""TaskIQ task modules.
+
+Importing this package registers every task with its broker. Worker entry
+points load the sibling `container` module, which imports this package and
+installs the dishka container on every broker.
+"""
+
+from {{ package_name }}.workers.tasks import pings as pings

@@ -1,0 +1,42 @@
+import asyncio
+
+from click.testing import CliRunner, Result
+from faker import Faker
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from {{ package_name }}.cli import cli
+from {{ package_name }}.config import DatabaseSettings
+from {{ package_name }}.features.users.infra.models import User
+
+
+async def create_user(email: str, name: str) -> Result:
+    arguments = ["create-user", "--email", email, "--name", name]
+    return await asyncio.to_thread(
+        CliRunner().invoke, cli, [*arguments, "--password", "s3cret-pass"]
+    )
+
+
+class TestCreateUserCommand:
+    async def test_persists_user(
+        self, database_settings: DatabaseSettings, session: AsyncSession, faker: Faker
+    ) -> None:
+        email = faker.unique.email().lower()
+
+        result = await create_user(email, faker.name())
+
+        assert result.exit_code == 0, result.output
+        stored = await session.scalar(select(User).where(User.email == email))
+        assert stored is not None
+        assert f"Created user {stored.id} ({email})" in result.output
+
+    async def test_reports_taken_email(
+        self, database_settings: DatabaseSettings, faker: Faker
+    ) -> None:
+        email = faker.unique.email()
+        await create_user(email, faker.name())
+
+        result = await create_user(email, faker.name())
+
+        assert result.exit_code == 1
+        assert "A user with this email already exists" in result.output

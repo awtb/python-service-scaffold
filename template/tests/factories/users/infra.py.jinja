@@ -1,0 +1,19 @@
+from polyfactory import Ignore
+
+from {{ package_name }}.features.users.infra.models import User
+
+from tests.factories.infra import PersistableFactory
+
+
+class UserFactory(PersistableFactory[User]):
+    is_active = True
+    created_at = Ignore()
+    updated_at = Ignore()
+
+    @classmethod
+    def email(cls) -> str:
+        return cls.__faker__.unique.email().lower()
+
+    @classmethod
+    def name(cls) -> str:
+        return cls.__faker__.name()

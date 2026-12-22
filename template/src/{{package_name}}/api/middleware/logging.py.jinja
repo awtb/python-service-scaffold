@@ -1,0 +1,56 @@
+from time import perf_counter
+from uuid import uuid4
+
+import structlog
+from fastapi import Request
+from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
+from starlette.responses import Response
+
+from {{ package_name }}.api.middleware.route import is_probe, route_template
+
+logger = structlog.get_logger(__name__)
+
+_REQUEST_ID_HEADER = "X-Request-ID"
+_CORRELATION_ID_HEADER = "X-Correlation-ID"
+_BOUND_KEYS = ("request_id", "correlation_id")
+
+
+class RequestLoggingMiddleware(BaseHTTPMiddleware):
+    async def dispatch(
+        self, request: Request, call_next: RequestResponseEndpoint
+    ) -> Response:
+        if is_probe(request.url.path):
+            return await call_next(request)
+        request_id = request.headers.get(_REQUEST_ID_HEADER) or uuid4().hex
+        correlation_id = request.headers.get(_CORRELATION_ID_HEADER) or uuid4().hex
+        structlog.contextvars.bind_contextvars(
+            request_id=request_id, correlation_id=correlation_id
+        )
+        started_at = perf_counter()
+        try:
+            response = await call_next(request)
+        except Exception:
+            self._log(request, 500, started_at, failed=True)
+            raise
+        else:
+            response.headers[_REQUEST_ID_HEADER] = request_id
+            response.headers[_CORRELATION_ID_HEADER] = correlation_id
+            self._log(request, response.status_code, started_at, failed=False)
+            return response
+        finally:
+            structlog.contextvars.unbind_contextvars(*_BOUND_KEYS)
+
+    @staticmethod
+    def _log(
+        request: Request, status_code: int, started_at: float, *, failed: bool
+    ) -> None:
+        log = logger.exception if failed else logger.info
+        log(
+            "http.request",
+            method=request.method,
+            path=request.url.path,
+            route=route_template(request.scope),
+            status_code=status_code,
+            duration_ms=round((perf_counter() - started_at) * 1000, 2),
+            user_id=getattr(request.state, "user_id", None),
+        )

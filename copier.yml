@@ -1,32 +1,71 @@
 _min_copier_version: "9"
 _subdirectory: template
 _exclude:
+  - "__pycache__"
+  - "*.py[co]"
+  - ".DS_Store"
+  # Tests
   - "{% if not include_tests %}tests{% endif %}"
-  - "{% if not include_http_runtime %}{{ package_name }}/runtimes/http{% endif %}"
-  - "{% if not include_http_runtime %}{{ package_name }}/infra/metrics{% endif %}"
-  - "{% if not include_http_runtime %}tests/support/http.py{% endif %}"
-  - "{% if not include_http_runtime %}tests/e2e/test_http_runtime.py{% endif %}"
-  - "{% if not include_tg_bot_runtime or not include_http_runtime %}{{ package_name }}/runtimes/tg_bot{% endif %}"
-  - "{% if not include_tg_bot_runtime or not include_http_runtime %}{{ package_name }}/runtimes/http/routers/telegram.py{% endif %}"
-  - "{% if not include_tg_bot_runtime or not include_http_runtime %}{{ package_name }}/runtimes/http/dependencies/tg_bot.py{% endif %}"
-  - "{% if not include_redis_integration %}{{ package_name }}/infra/redis{% endif %}"
-  - "{% if not include_redis_integration %}{{ package_name }}/protocols/redis{% endif %}"
-  - "{% if not include_stream_runtime or not include_redis_integration %}{{ package_name }}/runtimes/stream{% endif %}"
-  - "{% if not include_postgresql_integration %}{{ package_name }}/infra/db{% endif %}"
-  - "{% if not include_postgresql_integration %}alembic.ini{% endif %}"
-  - "{% if not include_postgresql_integration %}alembic{% endif %}"
-  - "{% if not include_users_feature or not include_postgresql_integration %}alembic/versions/0001_create_users_table.py{% endif %}"
-  - "{% if not include_postgresql_integration %}tests/support/postgresql.py{% endif %}"
-  - "{% if not include_postgresql_integration %}tests/integration/test_postgresql_integration.py{% endif %}"
-  - "{% if not include_users_feature or not include_postgresql_integration %}{{ package_name }}/features/users{% endif %}"
-  - "{% if not include_users_feature or not include_postgresql_integration %}{{ package_name }}/infra/db/models/user.py{% endif %}"
-  - "{% if not include_users_feature or not include_postgresql_integration or not include_http_runtime %}{{ package_name }}/runtimes/http/dependencies/users.py{% endif %}"
-  - "{% if not include_users_feature or not include_postgresql_integration or not include_http_runtime %}{{ package_name }}/runtimes/http/schemas/users.py{% endif %}"
-  - "{% if not include_users_feature or not include_postgresql_integration or not include_http_runtime %}{{ package_name }}/runtimes/http/routers/users.py{% endif %}"
-  - "{% if not include_users_feature or not include_postgresql_integration or not include_http_runtime %}tests/e2e/test_users_api.py{% endif %}"
-  - "{% if not include_templating_component %}{{ package_name }}/infra/templating{% endif %}"
-  - "{% if not include_templating_component %}{{ package_name }}/protocols/templating{% endif %}"
-  - "{% if not include_templating_component %}tests/unit/test_templating_component.py{% endif %}"
+  - "{% if not has_api %}tests/fixtures/http.py{% endif %}"
+  - "{% if not has_api %}tests/test_features/test_probes{% endif %}"
+  - "{% if not has_postgres %}tests/fixtures/database.py{% endif %}"
+  - "{% if not has_redis %}tests/fixtures/redis.py{% endif %}"
+  - "{% if not has_redis %}tests/test_features/test_redis{% endif %}"
+  - "{% if not has_postgres %}tests/test_features/test_database{% endif %}"
+  - "{% if not (has_postgres or has_redis or has_workers) %}tests/fixtures/containers.py{% endif %}"
+  - "{% if not has_workers %}tests/fixtures/taskiq.py{% endif %}"
+  - "{% if not has_workers %}tests/fixtures/waiting.py{% endif %}"
+  - "{% if not has_workers %}tests/test_features/test_pings{% endif %}"
+  - "{% if not has_stream %}tests/test_features/test_stream{% endif %}"
+  - "{% if not has_bot %}tests/fixtures/telegram.py{% endif %}"
+  - "{% if not has_bot %}tests/test_features/test_telegram{% endif %}"
+  - "{% if not has_templating %}tests/test_features/test_templating{% endif %}"
+  - "{% if not has_users %}tests/factories{% endif %}"
+  - "{% if not has_users %}tests/fixtures/faker.py{% endif %}"
+  - "{% if not has_users %}tests/test_features/test_users_cli{% endif %}"
+  - "{% if not has_users or not has_api %}tests/test_features/test_users{% endif %}"
+  - "{% if not has_users or not has_api %}tests/test_features/test_auth{% endif %}"
+  # HTTP API
+  - "{% if not has_api %}src/{{ package_name }}/api{% endif %}"
+  - "{% if not has_api %}src/{{ package_name }}/platform/metrics/http.py{% endif %}"
+  - "{% if not has_metrics %}src/{{ package_name }}/platform/metrics{% endif %}"
+  # TaskIQ workers
+  - "{% if not has_workers %}src/{{ package_name }}/workers{% endif %}"
+  - "{% if not has_workers %}src/{{ package_name }}/platform/taskiq{% endif %}"
+  - "{% if not has_workers %}src/{{ package_name }}/platform/logging/context.py{% endif %}"
+  - "{% if not has_workers %}src/{{ package_name }}/features/pings{% endif %}"
+  - "{% if not has_workers or not has_api %}src/{{ package_name }}/api/routers/pings.py{% endif %}"
+  - "{% if not has_workers or not has_api %}src/{{ package_name }}/api/schemas/pings.py{% endif %}"
+  # FastStream runtime
+  - "{% if not has_stream %}src/{{ package_name }}/stream{% endif %}"
+  # Telegram bot
+  - "{% if not has_bot %}src/{{ package_name }}/bot{% endif %}"
+  - "{% if not has_bot %}src/{{ package_name }}/api/routers/telegram.py{% endif %}"
+  # PostgreSQL
+  - "{% if not has_postgres %}src/{{ package_name }}/platform/db{% endif %}"
+  - "{% if not has_postgres %}src/{{ package_name }}/shared/transaction.py{% endif %}"
+  - "{% if not has_postgres %}alembic.ini{% endif %}"
+  - "{% if not has_postgres %}migrations{% endif %}"
+  - "{% if not has_postgres %}tools{% endif %}"
+  # Redis
+  - "{% if not has_redis %}src/{{ package_name }}/platform/redis{% endif %}"
+  # Templating
+  - "{% if not has_templating %}src/{{ package_name }}/platform/templating{% endif %}"
+  - "{% if not has_templating %}src/{{ package_name }}/shared/templating.py{% endif %}"
+  # Users + auth
+  - "{% if not has_users %}src/{{ package_name }}/features/users{% endif %}"
+  - "{% if not has_users %}src/{{ package_name }}/shared/dto.py{% endif %}"
+  - "{% if not has_users %}src/{{ package_name }}/shared/repo.py{% endif %}"
+  - "{% if not has_users %}src/{{ package_name }}/features/auth{% endif %}"
+  - "{% if not has_users %}migrations/versions/2026-12-21_3f2a9c1d7b4e_create_users_table.py{% endif %}"
+  - "{% if not has_users or not has_api %}src/{{ package_name }}/api/auth.py{% endif %}"
+  - "{% if not has_users or not has_api %}src/{{ package_name }}/api/routers/auth.py{% endif %}"
+  - "{% if not has_users or not has_api %}src/{{ package_name }}/api/routers/users.py{% endif %}"
+  - "{% if not has_users or not has_api %}src/{{ package_name }}/api/schemas/auth.py{% endif %}"
+  - "{% if not has_users or not has_api %}src/{{ package_name }}/api/schemas/users.py{% endif %}"
+  - "{% if not has_users or not has_api %}src/{{ package_name }}/api/schemas/base.py{% endif %}"
+  # Docker
+  - "{% if not has_compose %}compose.dev.yml{% endif %}"
 
 project_name:
   type: str
@@ -51,21 +90,22 @@ project_description:
 python_version:
   type: str
   help: Python minor version for the project and Docker image
-  default: "3.13"
+  default: "3.15"
 
 include_http_runtime:
   type: bool
-  help: Include the HTTP runtime built with FastAPI?
+  help: Include the HTTP API built with FastAPI?
   default: true
 
 include_tg_bot_runtime:
   type: bool
-  help: Include the Telegram bot component built with aiogram? Requires HTTP runtime.
+  help: Include the Telegram bot built with aiogram? Updates arrive through the HTTP API webhook.
   default: false
+  when: "{{ include_http_runtime }}"
 
-include_stream_runtime:
+include_workers_runtime:
   type: bool
-  help: Include the stream runtime built with FastStream? Requires Redis integration.
+  help: Include background workers built with TaskIQ and RabbitMQ?
   default: false
 
 include_redis_integration:
@@ -73,27 +113,81 @@ include_redis_integration:
   help: Include the Redis integration block?
   default: false
 
+include_stream_runtime:
+  type: bool
+  help: Include the stream runtime built with FastStream? Uses Redis as the broker.
+  default: false
+  when: "{{ include_redis_integration }}"
+
 include_postgresql_integration:
   type: bool
-  help: Include the PostgreSQL integration block?
+  help: Include the PostgreSQL integration block (SQLAlchemy + Alembic)?
   default: false
 
 include_users_feature:
   type: bool
-  help: Include the ready-to-use users feature package? Requires PostgreSQL integration.
+  help: Include the ready-to-use users and auth features?
   default: false
+  when: "{{ include_postgresql_integration }}"
 
 include_templating_component:
   type: bool
-  help: Include the Jinja-based templating component and template protocol?
-  default: false
-
-include_pre_commit:
-  type: bool
-  help: Set up pre-commit hooks?
+  help: Include the Jinja-based templating component?
   default: false
 
 include_tests:
   type: bool
-  help: Include generated tests and test dependencies?
+  help: Include the test harness and generated tests?
   default: true
+
+# Computed flags. Never asked; templates read these instead of repeating the
+# "block and the block it requires" conditions.
+has_api:
+  type: bool
+  default: "{{ include_http_runtime }}"
+  when: false
+
+has_bot:
+  type: bool
+  default: "{{ include_tg_bot_runtime and include_http_runtime }}"
+  when: false
+
+has_workers:
+  type: bool
+  default: "{{ include_workers_runtime }}"
+  when: false
+
+has_redis:
+  type: bool
+  default: "{{ include_redis_integration }}"
+  when: false
+
+has_stream:
+  type: bool
+  default: "{{ include_stream_runtime and include_redis_integration }}"
+  when: false
+
+has_postgres:
+  type: bool
+  default: "{{ include_postgresql_integration }}"
+  when: false
+
+has_users:
+  type: bool
+  default: "{{ include_users_feature and include_postgresql_integration }}"
+  when: false
+
+has_templating:
+  type: bool
+  default: "{{ include_templating_component }}"
+  when: false
+
+has_metrics:
+  type: bool
+  default: "{{ include_http_runtime or include_workers_runtime }}"
+  when: false
+
+has_compose:
+  type: bool
+  default: "{{ include_http_runtime or include_workers_runtime or include_redis_integration or include_postgresql_integration }}"
+  when: false

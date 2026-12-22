@@ -1,0 +1,30 @@
+import structlog
+from dishka import FromDishka
+from dishka.integrations.taskiq import inject
+
+from {{ package_name }}.config import Settings
+from {{ package_name }}.features.pings.protocols import PingDispatcher
+from {{ package_name }}.platform.taskiq.dispatch import (
+    TRANSIENT_KICK_ERRORS,
+    kiq_safe,
+)
+from {{ package_name }}.shared.errors import QueueUnavailableError
+from {{ package_name }}.workers.app import broker_default as broker
+
+logger = structlog.get_logger(__name__)
+
+
+@broker.task(task_name="answer_ping", queue="default", timeout=30)
+@inject(patch_module=True)
+async def answer_ping(message: str, app: FromDishka[Settings]) -> str:
+    pong = f"pong:{app.service_name}:{message}"
+    logger.info("ping.answered", pong=pong)
+    return pong
+
+
+class TaskiqPingDispatcher(PingDispatcher):
+    async def request_ping(self, message: str) -> None:
+        try:
+            await kiq_safe(answer_ping, message)
+        except TRANSIENT_KICK_ERRORS as exc:
+            raise QueueUnavailableError from exc

@@ -1,0 +1,32 @@
+from collections.abc import Mapping
+from typing import Self
+
+from jinja2 import Environment, PackageLoader, select_autoescape
+
+from {{ package_name }}.shared.templating import TemplateRenderer
+
+_TEMPLATES_DIR = "platform/templating/templates"
+
+
+class JinjaTemplateRenderer(TemplateRenderer):
+    def __init__(self, environment: Environment) -> None:
+        self._environment = environment
+
+    @classmethod
+    def from_package(cls) -> Self:
+        return cls(
+            Environment(
+                loader=PackageLoader("{{ package_name }}", _TEMPLATES_DIR),
+                autoescape=select_autoescape(
+                    enabled_extensions=("html", "xml"),
+                    default_for_string=False,
+                ),
+                enable_async=True,
+            )
+        )
+
+    async def render(
+        self, template_name: str, context: Mapping[str, object] | None = None
+    ) -> str:
+        template = self._environment.get_template(template_name)
+        return await template.render_async(dict(context or {}))

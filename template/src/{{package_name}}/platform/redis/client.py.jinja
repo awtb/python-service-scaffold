@@ -1,0 +1,13 @@
+from redis.asyncio import Redis
+
+from {{ package_name }}.config import RedisSettings
+
+
+def make_async_client(redis: RedisSettings) -> Redis:
+    return Redis(
+        host=redis.host,
+        port=redis.port,
+        db=redis.db,
+        password=redis.password,
+        decode_responses=True,
+    )

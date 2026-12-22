@@ -1,0 +1,28 @@
+from dataclasses import dataclass
+from uuid import UUID
+
+from {{ package_name }}.features.users.dto import UserDTO, UserUpdatesDTO
+from {{ package_name }}.features.users.protocols import (
+    UserRepositoryProtocol,
+)
+from {{ package_name }}.shared.errors import ForbiddenError
+from {{ package_name }}.shared.transaction import TransactionManager
+
+
+@dataclass(frozen=True, slots=True)
+class UpdateUserCommand:
+    actor_id: UUID
+    user_id: UUID
+    data: UserUpdatesDTO
+
+
+class UpdateUser:
+    def __init__(self, uow: TransactionManager, users: UserRepositoryProtocol) -> None:
+        self._uow = uow
+        self._users = users
+
+    async def execute(self, command: UpdateUserCommand) -> UserDTO:
+        if command.actor_id != command.user_id:
+            raise ForbiddenError("You can change only your own account")
+        async with self._uow:
+            return await self._users.update(command.user_id, command.data)

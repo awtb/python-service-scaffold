@@ -1,8 +1,35 @@
+# Python
 __pycache__/
 *.py[cod]
-.pytest_cache/
-.venv/
-build/
-dist/
 *.egg-info/
+.venv/
+
+# IDE
+.vscode/
+.idea/
+.DS_Store
+
+# Environment variables
+.env
+.env.*
+
+# Git
 .git/
+.gitignore
+
+# Docker
+Dockerfile
+.dockerignore
+compose*.yml
+
+# Documentation
+*.md
+
+# Testing and tooling
+tests/
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+.import_linter_cache/

@@ -1,0 +1,174 @@
+{%- set has_platform_provider = has_postgres or has_redis or has_templating -%}
+{%- set has_use_cases = has_users or has_workers -%}
+{%- if has_postgres or has_redis -%}
+from collections.abc import AsyncIterator
+
+{% endif -%}
+from dishka import Provider, Scope{% if has_users %}, WithParents{% endif %}, provide{% if has_use_cases %}, provide_all{% endif %}
+{%- if has_redis %}
+from redis.asyncio import Redis
+{%- endif %}
+{%- if has_postgres %}
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+{%- endif %}
+
+from {{ package_name }}.config import (
+{%- if has_users %}
+    JwtSettings,
+{%- endif %}
+{%- if has_redis %}
+    RedisSettings,
+{%- endif %}
+    Settings,
+    settings,
+)
+{%- if has_users %}
+from {{ package_name }}.features.auth.infra.password_hasher import (
+    BcryptPasswordHasher,
+)
+from {{ package_name }}.features.auth.infra.session_token_codec import (
+    JwtSessionTokenCodec,
+)
+from {{ package_name }}.features.auth.use_cases import Authenticate, Login
+{%- endif %}
+{%- if has_workers %}
+from {{ package_name }}.features.pings.use_cases import RequestPing
+{%- endif %}
+{%- if has_users %}
+from {{ package_name }}.features.users.infra.repo import UserRepository
+from {{ package_name }}.features.users.use_cases import (
+    CreateUser,
+    DeleteUser,
+    GetUser,
+    ListUsers,
+    UpdateUser,
+)
+{%- endif %}
+{%- if has_postgres %}
+from {{ package_name }}.platform.db.session import (
+    create_engine,
+    create_session_factory,
+)
+from {{ package_name }}.platform.db.uow import UoW
+{%- endif %}
+{%- if has_redis %}
+from {{ package_name }}.platform.redis.client import make_async_client
+{%- endif %}
+{%- if has_templating %}
+from {{ package_name }}.platform.templating.jinja import (
+    JinjaTemplateRenderer,
+)
+from {{ package_name }}.shared.templating import TemplateRenderer
+{%- endif %}
+{%- if has_postgres %}
+from {{ package_name }}.shared.transaction import TransactionManager
+{%- endif %}
+
+
+class ConfigProvider(Provider):
+    scope = Scope.APP
+
+    @provide
+    def app_settings(self) -> Settings:
+        return settings
+{%- if has_redis %}
+
+    @provide
+    def redis_settings(self, app: Settings) -> RedisSettings:
+        return app.redis
+{%- endif %}
+{%- if has_users %}
+
+    @provide
+    def jwt_settings(self, app: Settings) -> JwtSettings:
+        return app.jwt
+{%- endif %}
+{%- if has_platform_provider %}
+
+
+class PlatformProvider(Provider):
+{%- if has_postgres %}
+    @provide(scope=Scope.APP)
+    async def engine(self, app: Settings) -> AsyncIterator[AsyncEngine]:
+        engine = create_engine(app.db)
+        try:
+            yield engine
+        finally:
+            await engine.dispose()
+
+    @provide(scope=Scope.APP)
+    def session_factory(self, engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
+        return create_session_factory(engine)
+
+    @provide(scope=Scope.REQUEST)
+    async def session(
+        self, factory: async_sessionmaker[AsyncSession]
+    ) -> AsyncIterator[AsyncSession]:
+        async with factory() as session:
+            yield session
+
+    @provide(scope=Scope.REQUEST)
+    def uow(self, session: AsyncSession) -> TransactionManager:
+        return UoW(session)
+{%- endif %}
+{%- if has_redis %}
+{%- if has_postgres %}
+{# blank line between methods #}
+{%- endif %}
+    @provide(scope=Scope.APP)
+    async def redis(self, redis_settings: RedisSettings) -> AsyncIterator[Redis]:
+        client = make_async_client(redis_settings)
+        try:
+            yield client
+        finally:
+            await client.aclose()
+{%- endif %}
+{%- if has_templating %}
+{%- if has_postgres or has_redis %}
+{# blank line between methods #}
+{%- endif %}
+    @provide(scope=Scope.APP)
+    def template_renderer(self) -> TemplateRenderer:
+        return JinjaTemplateRenderer.from_package()
+{%- endif %}
+{%- endif %}
+{%- if has_users %}
+
+
+class RepoProvider(Provider):
+    scope = Scope.REQUEST
+
+    repositories = provide_all(
+        WithParents[UserRepository],
+    )
+{%- endif %}
+{%- if has_use_cases %}
+
+
+class UseCaseProvider(Provider):
+    scope = Scope.REQUEST
+{%- if has_users %}
+
+    infra = provide_all(
+        WithParents[BcryptPasswordHasher],
+        WithParents[JwtSessionTokenCodec],
+    )
+{%- endif %}
+
+    use_cases = provide_all(
+{%- if has_users %}
+        Authenticate,
+        CreateUser,
+        DeleteUser,
+        GetUser,
+        ListUsers,
+        Login,
+{%- endif %}
+{%- if has_workers %}
+        RequestPing,
+{%- endif %}
+{%- if has_users %}
+        UpdateUser,
+{%- endif %}
+    )
+{%- endif %}

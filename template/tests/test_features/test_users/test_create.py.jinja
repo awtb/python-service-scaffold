@@ -1,0 +1,90 @@
+from uuid import UUID
+
+from dirty_equals import IsDatetime, IsUUID
+from faker import Faker
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from {{ package_name }}.features.users.infra.models import User
+
+from tests.test_features.test_users.conftest import SignedInUser
+
+
+class TestCreateUser:
+    async def test_persists_user_with_canonical_email(
+        self,
+        users_api: AsyncClient,
+        session_maker: async_sessionmaker[AsyncSession],
+        faker: Faker,
+    ) -> None:
+        email = faker.unique.email()
+        name = faker.name()
+
+        response = await users_api.post(
+            "/v1/users",
+            json={"email": email.upper(), "name": name, "password": "s3cret-pass"},
+        )
+
+        assert response.status_code == 201, response.text
+        assert response.json() == {
+            "id": IsUUID(4),
+            "email": email.lower(),
+            "name": name,
+            "is_active": True,
+            "created_at": IsDatetime(iso_string=True),
+            "updated_at": IsDatetime(iso_string=True),
+        }
+        async with session_maker() as db:
+            stored = await db.get(User, UUID(response.json()["id"]))
+        assert stored is not None
+        assert stored.email == email.lower()
+        assert stored.password_hash != "s3cret-pass"
+
+    async def test_rejects_email_that_is_already_taken(
+        self, users_api: AsyncClient, signed_in: SignedInUser, faker: Faker
+    ) -> None:
+        response = await users_api.post(
+            "/v1/users",
+            json={
+                "email": signed_in.user.email.upper(),
+                "name": faker.name(),
+                "password": "s3cret-pass",
+            },
+        )
+
+        assert response.status_code == 409
+        assert (
+            response.json()["detail"]
+            == "A user with this email already exists. Use another email"
+        )
+
+    async def test_rejects_short_password(
+        self, users_api: AsyncClient, faker: Faker
+    ) -> None:
+        response = await users_api.post(
+            "/v1/users",
+            json={
+                "email": faker.unique.email(),
+                "name": faker.name(),
+                "password": "short",
+            },
+        )
+
+        assert response.status_code == 422
+
+    async def test_rejects_password_longer_than_the_hasher_accepts(
+        self, users_api: AsyncClient, faker: Faker
+    ) -> None:
+        response = await users_api.post(
+            "/v1/users",
+            json={
+                "email": faker.unique.email(),
+                "name": faker.name(),
+                "password": "пароль" * 10,
+            },
+        )
+
+        assert response.status_code == 400
+        assert response.json() == {
+            "detail": "This password is too long. Choose a shorter one"
+        }

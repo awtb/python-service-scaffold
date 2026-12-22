@@ -1,28 +1,43 @@
-{% if include_pre_commit %}
-exclude: 'alembic'
 repos:
-  - repo: https://github.com/psf/black
-    rev: 24.4.2
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
     hooks:
-      - id: black
+      - id: ruff-check
+        types_or: [python, pyi]
+      - id: ruff-format
+        types_or: [python, pyi]
 
-  - repo: https://github.com/asottile/reorder-python-imports
-    rev: v3.13.0
-    hooks:
-      - id: reorder-python-imports
-        args: [--py{{ python_version | replace('.', '') }}-plus]
-
-  - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v1.10.1
+  - repo: local
     hooks:
       - id: mypy
-        additional_dependencies: [pytest==8.4.2, httpx==0.28.1, types-redis]
+        name: mypy
+        entry: uv run mypy src
+        language: system
+        files: '^(src/.*\.py|pyproject\.toml)$'
+        pass_filenames: false
+      - id: import-linter
+        name: import-linter
+        entry: uv run lint-imports
+        language: system
+        files: '^(src/.*\.py|pyproject\.toml)$'
+        pass_filenames: false
+{%- if has_postgres %}
+      - id: commit-sites
+        name: commit() only behind the unit of work
+        entry: uv run python tools/check_commits.py
+        language: system
+        files: '^(src/.*\.py|tools/commit_sites\.txt)$'
+        pass_filenames: false
+      - id: alembic-single-head
+        name: alembic single head
+        entry: bash tools/check_alembic_heads.sh
+        language: system
+        always_run: true
+        pass_filenames: false
+{%- endif %}
 
-  - repo: https://github.com/PyCQA/flake8
-    rev: 7.1.0
+  - repo: https://github.com/commitizen-tools/commitizen
+    rev: v4.20.1
     hooks:
-      - id: flake8
-{% else %}
-# Pre-commit was not enabled when this project was generated.
-# Enable it during project creation or replace this file later.
-{% endif %}
+      - id: commitizen
+        stages: [commit-msg]

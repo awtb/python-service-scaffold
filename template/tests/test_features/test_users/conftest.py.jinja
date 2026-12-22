@@ -1,0 +1,50 @@
+from dataclasses import dataclass
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from {{ package_name }}.config import settings
+from {{ package_name }}.features.auth.infra.password_hasher import (
+    BcryptPasswordHasher,
+)
+from {{ package_name }}.features.auth.infra.session_token_codec import (
+    JwtSessionTokenCodec,
+)
+from {{ package_name }}.features.users.infra.models import User
+
+from tests.factories.users.infra import UserFactory
+
+
+@dataclass(frozen=True, slots=True)
+class SignedInUser:
+    user: User
+    password: str
+    headers: dict[str, str]
+
+
+async def persist_user(session: AsyncSession, **values: object) -> User:
+    user = UserFactory.build(**values)
+    session.add(user)
+    await session.commit()
+    return user
+
+
+@pytest.fixture
+async def signed_in(session: AsyncSession) -> SignedInUser:
+    password = "correct-horse-battery"
+    user = await persist_user(
+        session, password_hash=BcryptPasswordHasher().hash(password)
+    )
+    token = JwtSessionTokenCodec(settings.jwt).issue(user.id)
+    return SignedInUser(
+        user=user,
+        password=password,
+        headers={"Authorization": f"Bearer {token.access_token}"},
+    )
+
+
+@pytest.fixture
+def users_api(http_client: AsyncClient, signed_in: SignedInUser) -> AsyncClient:
+    http_client.headers.update(signed_in.headers)
+    return http_client

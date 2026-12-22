@@ -1,0 +1,38 @@
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+import jwt
+
+from {{ package_name }}.config import JwtSettings
+from {{ package_name }}.features.auth.dto import (
+    AccessTokenDTO,
+    SessionClaimsDTO,
+)
+from {{ package_name }}.features.auth.protocols import SessionTokenCodec
+
+_UNREADABLE_TOKEN: tuple[type[Exception], ...] = (jwt.InvalidTokenError, ValueError)
+
+
+class JwtSessionTokenCodec(SessionTokenCodec):
+    def __init__(self, jwt_settings: JwtSettings) -> None:
+        self._settings = jwt_settings
+
+    def issue(self, user_id: UUID) -> AccessTokenDTO:
+        ttl = timedelta(minutes=self._settings.access_token_expire_minutes)
+        token = jwt.encode(
+            {"sub": str(user_id), "exp": datetime.now(UTC) + ttl},
+            self._settings.secret_key,
+            algorithm=self._settings.algorithm,
+        )
+        return AccessTokenDTO(access_token=token, expires_in=int(ttl.total_seconds()))
+
+    def read(self, token: str) -> SessionClaimsDTO | None:
+        try:
+            payload = jwt.decode(
+                token,
+                self._settings.secret_key,
+                algorithms=[self._settings.algorithm],
+            )
+            return SessionClaimsDTO(user_id=UUID(str(payload.get("sub"))))
+        except _UNREADABLE_TOKEN:
+            return None

@@ -1,0 +1,64 @@
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from {{ package_name }}.config import settings
+
+from tests.test_features.test_users.conftest import SignedInUser
+
+
+class TestIssueToken:
+    async def test_issues_bearer_token_that_opens_protected_routes(
+        self, http_client: AsyncClient, signed_in: SignedInUser
+    ) -> None:
+        response = await http_client.post(
+            "/v1/auth/token",
+            data={
+                "username": f"  {signed_in.user.email.upper()} ",
+                "password": signed_in.password,
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["token_type"] == "bearer"
+        assert body["expires_in"] == settings.jwt.access_token_expire_minutes * 60
+        me = await http_client.get(
+            "/v1/users/me",
+            headers={"Authorization": f"Bearer {body['access_token']}"},
+        )
+        assert me.status_code == 200, me.text
+        assert me.json()["id"] == str(signed_in.user.id)
+
+    async def test_rejects_wrong_password(
+        self, http_client: AsyncClient, signed_in: SignedInUser
+    ) -> None:
+        response = await http_client.post(
+            "/v1/auth/token",
+            data={"username": signed_in.user.email, "password": "wrong-password"},
+        )
+
+        assert response.status_code == 401
+        assert response.json() == {"detail": "Incorrect email or password"}
+
+    async def test_rejects_deactivated_user(
+        self, http_client: AsyncClient, signed_in: SignedInUser, session: AsyncSession
+    ) -> None:
+        signed_in.user.is_active = False
+        session.add(signed_in.user)
+        await session.commit()
+
+        response = await http_client.post(
+            "/v1/auth/token",
+            data={"username": signed_in.user.email, "password": signed_in.password},
+        )
+
+        assert response.status_code == 403
+
+
+class TestProtectedRoutes:
+    async def test_rejects_malformed_token(self, http_client: AsyncClient) -> None:
+        response = await http_client.get(
+            "/v1/users/me", headers={"Authorization": "Bearer not-a-token"}
+        )
+
+        assert response.status_code == 401

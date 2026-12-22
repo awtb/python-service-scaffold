@@ -1,0 +1,44 @@
+from dataclasses import dataclass
+
+from {{ package_name }}.features.auth.dto import AccessTokenDTO
+from {{ package_name }}.features.auth.protocols import (
+    PasswordHasher,
+    SessionTokenCodec,
+)
+from {{ package_name }}.features.users.protocols import (
+    UserRepositoryProtocol,
+)
+from {{ package_name }}.shared.errors import (
+    ForbiddenError,
+    UnauthorizedError,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class LoginCommand:
+    email: str
+    password: str
+
+
+class Login:
+    def __init__(
+        self,
+        users: UserRepositoryProtocol,
+        hasher: PasswordHasher,
+        codec: SessionTokenCodec,
+    ) -> None:
+        self._users = users
+        self._hasher = hasher
+        self._codec = codec
+
+    async def execute(self, command: LoginCommand) -> AccessTokenDTO:
+        user = await self._users.find_credentials(command.email)
+        if user is None or not self._hasher.verify(
+            command.password, user.password_hash
+        ):
+            raise UnauthorizedError("Incorrect email or password")
+        if not user.is_active:
+            raise ForbiddenError(
+                "This account is disabled. Ask an administrator to restore access"
+            )
+        return self._codec.issue(user.id)

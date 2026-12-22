@@ -1,0 +1,28 @@
+from collections.abc import AsyncIterator
+
+import pytest
+from dishka import AsyncContainer
+from httpx import ASGITransport, AsyncClient
+
+from {{ package_name }}.api.app import build_app
+
+
+@pytest.fixture
+async def http_client(
+{%- if has_workers %}
+    worker_container: AsyncContainer,
+) -> AsyncIterator[AsyncClient]:
+    app = build_app(worker_container)
+{%- else %}
+    container: AsyncContainer,
+) -> AsyncIterator[AsyncClient]:
+    app = build_app(container)
+{%- endif %}
+    async with (
+        app.router.lifespan_context(app),
+        AsyncClient(
+            transport=ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://test",
+        ) as client,
+    ):
+        yield client

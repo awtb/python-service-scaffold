@@ -1,0 +1,47 @@
+import logging
+
+from dishka import AsyncContainer
+from dishka_faststream import FastStreamProvider, setup_dishka
+from faststream import FastStream
+from faststream.redis import RedisBroker
+
+from {{ package_name }}.config import settings
+from {{ package_name }}.di.container import make_container
+from {{ package_name }}.platform.logging import configure_logging
+from {{ package_name }}.stream.subscribers import ping
+{%- if has_workers %}
+from {{ package_name }}.workers.app import start_publishers, stop_publishers
+from {{ package_name }}.workers.providers import DispatchProvider
+{%- endif %}
+
+# FastStream attaches its own handler to its default logger; a logger from the
+# package namespace sends its lines through the service's logging config.
+logger = logging.getLogger(__name__)
+
+
+def build_broker(url: str) -> RedisBroker:
+    broker = RedisBroker(url, logger=logger)
+    broker.include_router(ping.build_router())
+    return broker
+
+
+def _default_container() -> AsyncContainer:
+    return make_container(
+{%- if has_workers %}
+        DispatchProvider(),
+{%- endif %}
+        FastStreamProvider(),
+    )
+
+
+def build_stream_app(
+    container: AsyncContainer | None = None, broker: RedisBroker | None = None
+) -> FastStream:
+    configure_logging(settings)
+    app = FastStream(broker or build_broker(settings.redis.url), logger=logger)
+{%- if has_workers %}
+    app.on_startup(start_publishers)
+    app.after_shutdown(stop_publishers)
+{%- endif %}
+    setup_dishka(container or _default_container(), app, finalize_container=True)
+    return app
