@@ -1,0 +1,15 @@
+from {{ package_name }}.platform.taskiq.middlewares.correlation import (
+    TaskiqCorrelationMiddleware,
+)
+from {{ package_name }}.platform.taskiq.middlewares.log import (
+    TaskiqLoggingMiddleware,
+)
+from {{ package_name }}.platform.taskiq.middlewares.metrics import (
+    TaskiqMetricsMiddleware,
+)
+
+__all__ = [
+    "TaskiqCorrelationMiddleware",
+    "TaskiqLoggingMiddleware",
+    "TaskiqMetricsMiddleware",
+]

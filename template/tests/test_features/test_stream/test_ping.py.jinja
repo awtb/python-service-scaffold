@@ -1,0 +1,29 @@
+import asyncio
+
+from dishka import AsyncContainer
+
+from {{ package_name }}.config import settings
+from {{ package_name }}.stream.app import build_broker, build_stream_app
+
+from tests.fixtures.containers import RedisServer
+
+
+class TestPingSubscriber:
+    async def test_publishes_pong_when_ping_arrives(
+        self, container: AsyncContainer, redis_server: RedisServer
+    ) -> None:
+        broker = build_broker(redis_server.url)
+        build_stream_app(container, broker)
+        pong: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+
+        @broker.subscriber(stream=settings.stream.pong_stream)
+        async def capture(message: str) -> None:
+            pong.set_result(message)
+
+        async with broker:
+            await broker.start()
+            await broker.publish("hello", stream=settings.stream.ping_stream)
+
+            answer = await asyncio.wait_for(pong, timeout=10)
+
+        assert answer == f"pong:{settings.service_name}:hello"

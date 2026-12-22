@@ -1,0 +1,42 @@
+"""HTTP RED metrics, exposed by the API process on ``/metrics``.
+
+Names follow Prometheus conventions: base unit seconds, the ``_total`` suffix
+is added by the client.
+"""
+
+from prometheus_client import Counter, Gauge, Histogram
+
+_HTTP_LABELS = ("method", "route")
+
+http_requests = Counter(
+    "{{ package_name }}_http_requests",
+    "HTTP requests handled by the API, by method/route/status class.",
+    labelnames=(*_HTTP_LABELS, "status_class"),
+)
+http_request_duration_seconds = Histogram(
+    "{{ package_name }}_http_request_duration_seconds",
+    "HTTP request wall-clock time, seconds.",
+    labelnames=_HTTP_LABELS,
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60),
+)
+# Keyed by method only: the matched route is not known until the router has
+# run, and a gauge must be incremented before that.
+http_requests_in_flight = Gauge(
+    "{{ package_name }}_http_requests_in_flight",
+    "Number of HTTP requests currently being processed.",
+    labelnames=("method",),
+)
+
+
+_KNOWN_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"})
+
+
+def method_label(method: str) -> str:
+    """Keep the label bounded: a client can send any string as the method."""
+    return method if method in _KNOWN_METHODS else "other"
+
+
+def status_class(status_code: int) -> str:
+    if 100 <= status_code < 600:
+        return f"{status_code // 100}xx"
+    return "other"

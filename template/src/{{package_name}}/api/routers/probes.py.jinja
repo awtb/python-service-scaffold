@@ -1,0 +1,22 @@
+from fastapi import APIRouter
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from starlette.responses import Response
+
+from {{ package_name }} import __version__
+
+router = APIRouter(tags=["Probes"])
+
+
+@router.get("/health", summary="Liveness probe")
+async def health() -> dict[str, str]:
+    return {"status": "healthy"}
+
+
+@router.get("/version", summary="Service version")
+async def version() -> dict[str, str]:
+    return {"version": __version__}
+
+
+@router.get("/metrics", include_in_schema=False)
+async def metrics() -> Response:
+    return Response(content=generate_latest(), media_type=CONTENT_TYPE_LATEST)

@@ -1,0 +1,40 @@
+from dataclasses import dataclass
+
+from {{ package_name }}.features.auth.protocols import PasswordHasher
+from {{ package_name }}.features.users.dto import (
+    NewUserDTO,
+    UserDTO,
+    UserInputDTO,
+)
+from {{ package_name }}.features.users.email import Email
+from {{ package_name }}.features.users.protocols import (
+    UserRepositoryProtocol,
+)
+from {{ package_name }}.shared.transaction import TransactionManager
+
+
+@dataclass(frozen=True, slots=True)
+class CreateUserCommand:
+    data: UserInputDTO
+
+
+class CreateUser:
+    def __init__(
+        self,
+        uow: TransactionManager,
+        users: UserRepositoryProtocol,
+        hasher: PasswordHasher,
+    ) -> None:
+        self._uow = uow
+        self._users = users
+        self._hasher = hasher
+
+    async def execute(self, command: CreateUserCommand) -> UserDTO:
+        data = command.data
+        user = NewUserDTO(
+            email=Email.canonical(data.email),
+            name=data.name,
+            password_hash=self._hasher.hash(data.password),
+        )
+        async with self._uow:
+            return await self._users.create(user)

@@ -1,0 +1,26 @@
+from dataclasses import dataclass
+
+from {{ package_name }}.features.auth.protocols import SessionTokenCodec
+from {{ package_name }}.features.users.dto import UserDTO
+from {{ package_name }}.features.users.protocols import (
+    UserRepositoryProtocol,
+)
+from {{ package_name }}.shared.errors import UnauthorizedError
+
+
+@dataclass(frozen=True, slots=True)
+class AuthenticateQuery:
+    access_token: str | None
+
+
+class Authenticate:
+    def __init__(self, users: UserRepositoryProtocol, codec: SessionTokenCodec) -> None:
+        self._users = users
+        self._codec = codec
+
+    async def execute(self, query: AuthenticateQuery) -> UserDTO:
+        claims = self._codec.read(query.access_token) if query.access_token else None
+        user = None if claims is None else await self._users.find(claims.user_id)
+        if user is None or not user.is_active:
+            raise UnauthorizedError("Your session has expired. Sign in again")
+        return user

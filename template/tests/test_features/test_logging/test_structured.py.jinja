@@ -1,0 +1,44 @@
+import io
+import json
+import logging
+from collections.abc import Iterator
+
+import pytest
+import structlog
+
+from {{ package_name }}.config import (
+    LoggingMode,
+    LoggingSettings,
+    Settings,
+    settings,
+)
+from {{ package_name }}.platform.logging import configure_logging
+
+
+@pytest.fixture
+def structured_output() -> Iterator[io.StringIO]:
+    configure_logging(Settings(logging=LoggingSettings(mode=LoggingMode.STRUCTURED)))
+    output = io.StringIO()
+    for handler in logging.getLogger().handlers:
+        if isinstance(handler, logging.StreamHandler):
+            handler.setStream(output)
+    try:
+        yield output
+    finally:
+        configure_logging(settings)
+
+
+class TestStructuredLogging:
+    def test_emits_one_json_line_with_service_fields(
+        self, structured_output: io.StringIO
+    ) -> None:
+        structlog.get_logger("test").info("order.created", order_id=7)
+
+        [line] = structured_output.getvalue().splitlines()
+        record = json.loads(line)
+        assert record["event"] == "order.created"
+        assert record["message"] == "order.created"
+        assert record["level"] == "info"
+        assert record["order_id"] == 7
+        assert record["service"] == settings.service_name
+        assert record["env"] == settings.environment.value

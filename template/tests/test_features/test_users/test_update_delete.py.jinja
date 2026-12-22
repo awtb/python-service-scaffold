@@ -1,0 +1,77 @@
+from faker import Faker
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from {{ package_name }}.features.users.infra.models import User
+
+from tests.test_features.test_users.conftest import SignedInUser, persist_user
+
+
+class TestUpdateUser:
+    async def test_changes_only_the_fields_that_were_sent(
+        self,
+        users_api: AsyncClient,
+        signed_in: SignedInUser,
+        session_maker: async_sessionmaker[AsyncSession],
+        faker: Faker,
+    ) -> None:
+        user = signed_in.user
+        name = faker.name()
+
+        response = await users_api.patch(f"/v1/users/{user.id}", json={"name": name})
+
+        assert response.status_code == 200, response.text
+        assert response.json()["name"] == name
+        assert response.json()["is_active"] is True
+        async with session_maker() as db:
+            stored = await db.get(User, user.id)
+        assert stored is not None
+        assert stored.name == name
+        assert stored.email == user.email
+
+    async def test_refuses_to_change_another_account(
+        self,
+        users_api: AsyncClient,
+        session: AsyncSession,
+        session_maker: async_sessionmaker[AsyncSession],
+    ) -> None:
+        other = await persist_user(session)
+
+        response = await users_api.patch(
+            f"/v1/users/{other.id}", json={"is_active": False}
+        )
+
+        assert response.status_code == 403
+        assert response.json() == {"detail": "You can change only your own account"}
+        async with session_maker() as db:
+            stored = await db.get(User, other.id)
+        assert stored is not None
+        assert stored.is_active is True
+
+
+class TestDeleteUser:
+    async def test_removes_own_account(
+        self,
+        users_api: AsyncClient,
+        signed_in: SignedInUser,
+        session_maker: async_sessionmaker[AsyncSession],
+    ) -> None:
+        response = await users_api.delete(f"/v1/users/{signed_in.user.id}")
+
+        assert response.status_code == 204, response.text
+        async with session_maker() as db:
+            assert await db.get(User, signed_in.user.id) is None
+
+    async def test_refuses_to_delete_another_account(
+        self,
+        users_api: AsyncClient,
+        session: AsyncSession,
+        session_maker: async_sessionmaker[AsyncSession],
+    ) -> None:
+        other = await persist_user(session)
+
+        response = await users_api.delete(f"/v1/users/{other.id}")
+
+        assert response.status_code == 403
+        async with session_maker() as db:
+            assert await db.get(User, other.id) is not None

@@ -1,0 +1,26 @@
+from typing import Protocol
+from uuid import UUID
+
+from {{ package_name }}.features.users.dto import (
+    NewUserDTO,
+    UserCredentialsDTO,
+    UserDTO,
+    UserUpdatesDTO,
+)
+from {{ package_name }}.shared.dto import PageDTO
+
+
+class UserRepositoryProtocol(Protocol):
+    async def create(self, user: NewUserDTO) -> UserDTO: ...
+
+    async def find(self, user_id: UUID) -> UserDTO | None: ...
+
+    async def get_required(self, user_id: UUID) -> UserDTO: ...
+
+    async def find_credentials(self, email: str) -> UserCredentialsDTO | None: ...
+
+    async def list_page(self, page: int, page_size: int) -> PageDTO[UserDTO]: ...
+
+    async def update(self, user_id: UUID, updates: UserUpdatesDTO) -> UserDTO: ...
+
+    async def delete(self, user_id: UUID) -> None: ...

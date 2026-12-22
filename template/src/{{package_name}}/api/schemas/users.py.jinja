@@ -1,0 +1,39 @@
+from datetime import datetime
+from uuid import UUID
+
+from pydantic import BaseModel, EmailStr, Field
+
+from {{ package_name }}.features.users.dto import (
+    UserInputDTO,
+    UserUpdatesDTO,
+)
+from {{ package_name }}.shared.dto import UNSET
+
+
+class UserCreate(BaseModel):
+    email: EmailStr
+    name: str = Field(min_length=1, max_length=255)
+    password: str = Field(min_length=8, max_length=72)
+
+    def to_input(self) -> UserInputDTO:
+        return UserInputDTO(email=self.email, name=self.name, password=self.password)
+
+
+class UserUpdate(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=255)
+    is_active: bool | None = None
+
+    def to_updates(self) -> UserUpdatesDTO:
+        return UserUpdatesDTO(
+            name=UNSET if self.name is None else self.name,
+            is_active=UNSET if self.is_active is None else self.is_active,
+        )
+
+
+class UserResponse(BaseModel):
+    id: UUID
+    email: str
+    name: str
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime

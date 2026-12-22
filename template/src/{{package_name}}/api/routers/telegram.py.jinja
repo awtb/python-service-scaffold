@@ -1,0 +1,45 @@
+import hmac
+from typing import Annotated
+
+from aiogram import Bot, Dispatcher
+from dishka import FromDishka
+from dishka.integrations.fastapi import DishkaRoute
+from fastapi import APIRouter, Depends, Header
+
+from {{ package_name }}.config import settings
+from {{ package_name }}.shared.errors import ForbiddenError
+
+
+async def verify_webhook_secret(
+    secret: Annotated[
+        str | None, Header(alias="X-Telegram-Bot-Api-Secret-Token")
+    ] = None,
+) -> None:
+    expected = settings.telegram.webhook_secret
+    if expected is None:
+        return
+    if secret is None or not hmac.compare_digest(secret.encode(), expected.encode()):
+        raise ForbiddenError("Invalid webhook secret")
+
+
+router = APIRouter(
+    route_class=DishkaRoute,
+    tags=["Telegram"],
+    dependencies=[Depends(verify_webhook_secret)],
+)
+
+
+@router.post(
+    "/telegram",
+    summary="Telegram webhook",
+    description=(
+        "Feed one update to the bot dispatcher. The handler runs before the "
+        "response, so Telegram redelivers the update when it fails."
+    ),
+)
+async def telegram_webhook(
+    update: dict[str, object],
+    bot: FromDishka[Bot],
+    dispatcher: FromDishka[Dispatcher],
+) -> None:
+    await dispatcher.feed_raw_update(bot, update)

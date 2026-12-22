@@ -1,0 +1,10 @@
+"""Worker entry module: registers every task and installs the container."""
+
+from importlib import import_module
+
+from {{ package_name }}.di.container import make_container
+from {{ package_name }}.workers.app import setup_container
+from {{ package_name }}.workers.providers import DispatchProvider
+
+import_module("{{ package_name }}.workers.tasks")
+setup_container(make_container(DispatchProvider()))

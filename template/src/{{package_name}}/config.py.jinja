@@ -1,0 +1,176 @@
+from enum import StrEnum
+{%- if has_api %}
+from typing import Annotated
+{%- endif %}
+{%- if has_redis %}
+from urllib.parse import quote
+{%- endif %}
+
+from pydantic import Field{% if has_api %}, field_validator{% endif %}
+from pydantic_settings import BaseSettings, {% if has_api %}NoDecode, {% endif %}SettingsConfigDict
+{%- if has_postgres %}
+from sqlalchemy import URL
+{%- endif %}
+
+
+def _config(env_prefix: str = "") -> SettingsConfigDict:
+    return SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        env_prefix=env_prefix,
+        env_ignore_empty=True,
+        extra="ignore",
+    )
+
+
+class Environment(StrEnum):
+    DEVELOPMENT = "development"
+    PRODUCTION = "production"
+
+
+class LoggingMode(StrEnum):
+    PLAIN = "plain"
+    STRUCTURED = "structured"
+
+
+class LoggingSettings(BaseSettings):
+    model_config = _config("LOGGING_")
+
+    level: str = "INFO"
+    mode: LoggingMode = LoggingMode.PLAIN
+{%- if has_postgres %}
+
+
+class DatabaseSettings(BaseSettings):
+    model_config = _config("DB_")
+
+    host: str = "localhost"
+    port: int = 5432
+    name: str = "app"
+    user: str = "app"
+    password: str = "app"
+
+    @property
+    def url(self) -> URL:
+        return self._url("postgresql+asyncpg")
+
+    @property
+    def sync_url(self) -> URL:
+        return self._url("postgresql+psycopg2")
+
+    def _url(self, driver: str) -> URL:
+        return URL.create(
+            drivername=driver,
+            username=self.user,
+            password=self.password,
+            host=self.host,
+            port=self.port,
+            database=self.name,
+        )
+{%- endif %}
+{%- if has_redis %}
+
+
+class RedisSettings(BaseSettings):
+    model_config = _config("REDIS_")
+
+    host: str = "localhost"
+    port: int = 6379
+    db: int = 0
+    password: str | None = None
+
+    @property
+    def url(self) -> str:
+        credentials = f":{quote(self.password, safe='')}@" if self.password else ""
+        return f"redis://{credentials}{self.host}:{self.port}/{self.db}"
+{%- endif %}
+{%- if has_workers %}
+
+
+class QueuesSettings(BaseSettings):
+    model_config = _config()
+
+    rabbitmq_url: str = Field(
+        default="amqp://guest:guest@localhost:5672/", alias="RABBITMQ_URL"
+    )
+    metrics_port: int = Field(default=9000, alias="TASKIQ_METRICS_PORT")
+    metrics_addr: str = Field(default="0.0.0.0", alias="TASKIQ_METRICS_ADDR")
+{%- endif %}
+{%- if has_stream %}
+
+
+class StreamSettings(BaseSettings):
+    model_config = _config("STREAM_")
+
+    ping_stream: str = "{{ project_slug }}.ping"
+    pong_stream: str = "{{ project_slug }}.pong"
+{%- endif %}
+{%- if has_bot %}
+
+
+class TelegramSettings(BaseSettings):
+    model_config = _config("TELEGRAM_")
+
+    bot_token: str
+    webhook_url: str
+    webhook_secret: str | None = None
+{%- endif %}
+{%- if has_users %}
+
+
+class JwtSettings(BaseSettings):
+    model_config = _config("JWT_")
+
+    secret_key: str
+    algorithm: str = "HS256"
+    access_token_expire_minutes: int = 60
+{%- endif %}
+
+
+class Settings(BaseSettings):
+    model_config = _config()
+
+    environment: Environment = Environment.DEVELOPMENT
+    service_name: str = "{{ project_slug }}"
+{%- if has_metrics %}
+    git_sha: str = "unknown"
+{%- endif %}
+{%- if has_api %}
+    cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
+{%- endif %}
+
+    logging: LoggingSettings = Field(default_factory=LoggingSettings)
+{%- if has_postgres %}
+    db: DatabaseSettings = Field(default_factory=DatabaseSettings)
+{%- endif %}
+{%- if has_redis %}
+    redis: RedisSettings = Field(default_factory=RedisSettings)
+{%- endif %}
+{%- if has_workers %}
+    queues: QueuesSettings = Field(default_factory=QueuesSettings)
+{%- endif %}
+{%- if has_stream %}
+    stream: StreamSettings = Field(default_factory=StreamSettings)
+{%- endif %}
+{%- if has_bot %}
+    telegram: TelegramSettings = Field(default_factory=TelegramSettings)
+{%- endif %}
+{%- if has_users %}
+    jwt: JwtSettings = Field(default_factory=JwtSettings)
+{%- endif %}
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment is Environment.PRODUCTION
+{%- if has_api %}
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _split_origins(cls, value: str | list[str]) -> list[str]:
+        if isinstance(value, list):
+            return value
+        return [item.strip() for item in value.split(",") if item.strip()]
+{%- endif %}
+
+
+settings = Settings()

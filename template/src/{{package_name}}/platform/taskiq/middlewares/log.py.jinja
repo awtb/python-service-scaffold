@@ -1,0 +1,42 @@
+"""Structlog binding and one summary line per task.
+
+``pre_execute`` binds ``task_id`` / ``task_name`` / ``queue`` so every line the
+task logs carries them; ``post_execute`` logs the outcome and unbinds.
+"""
+
+from typing import Any
+
+import structlog
+from taskiq import TaskiqMessage, TaskiqMiddleware, TaskiqResult
+
+from {{ package_name }}.platform.taskiq.failures import classify_failure
+
+logger = structlog.get_logger(__name__)
+_BOUND_KEYS = ("task_id", "task_name", "queue")
+
+
+class TaskiqLoggingMiddleware(TaskiqMiddleware):
+    def pre_execute(self, message: TaskiqMessage) -> TaskiqMessage:
+        structlog.contextvars.bind_contextvars(
+            task_id=message.task_id,
+            task_name=message.task_name,
+            queue=str(message.labels.get("queue") or "default"),
+        )
+        return message
+
+    def post_execute(self, message: TaskiqMessage, result: TaskiqResult[Any]) -> None:
+        duration_ms = round(result.execution_time * 1000, 2)
+        try:
+            if result.is_err:
+                error = result.error
+                logger.error(
+                    "taskiq.task_failed",
+                    duration_ms=duration_ms,
+                    error_type=type(error).__name__,
+                    error_category=classify_failure(error),
+                    exc_info=error,
+                )
+            else:
+                logger.info("taskiq.task_finished", duration_ms=duration_ms)
+        finally:
+            structlog.contextvars.unbind_contextvars(*_BOUND_KEYS)

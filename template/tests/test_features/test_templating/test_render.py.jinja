@@ -1,0 +1,14 @@
+from dishka import AsyncContainer
+
+from {{ package_name }}.shared.templating import TemplateRenderer
+
+
+class TestRenderTemplate:
+    async def test_renders_package_template_with_context(
+        self, container: AsyncContainer
+    ) -> None:
+        renderer = await container.get(TemplateRenderer)
+
+        rendered = await renderer.render("greeting.jinja", {"username": "World"})
+
+        assert rendered == "Hello World."

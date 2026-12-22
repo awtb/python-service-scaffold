@@ -1,0 +1,52 @@
+from typing import ClassVar
+
+
+class DomainError(Exception):
+    code: ClassVar[str | None] = None
+
+    def __init__(self, detail: object = "") -> None:
+        super().__init__(detail)
+        self.detail = detail
+
+
+class InvalidInputError(DomainError):
+    pass
+
+
+class UnauthorizedError(DomainError):
+    pass
+
+
+class ForbiddenError(DomainError):
+    pass
+
+
+class NotFoundError(DomainError):
+    pass
+
+
+class ConflictError(DomainError):
+    pass
+
+
+class UnprocessableError(DomainError):
+    pass
+
+
+class RateLimitedError(DomainError):
+    pass
+
+
+class UpstreamError(DomainError):
+    pass
+
+
+class UnavailableError(DomainError):
+    pass
+{%- if has_workers %}
+
+
+class QueueUnavailableError(UnavailableError):
+    def __init__(self) -> None:
+        super().__init__("Could not start the action. Try again in a couple of minutes")
+{%- endif %}

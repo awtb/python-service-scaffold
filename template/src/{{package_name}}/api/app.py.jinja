@@ -1,0 +1,67 @@
+{%- set entry_providers = (["DispatchProvider()"] if has_workers else []) + (["BotProvider()"] if has_bot else []) -%}
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from dishka import AsyncContainer
+from dishka.integrations.fastapi import setup_dishka
+from fastapi import FastAPI
+
+from {{ package_name }} import __version__
+from {{ package_name }}.api.boot import (
+{%- if has_bot %}
+    setup_bot,
+{%- endif %}
+    setup_middleware,
+    setup_routers,
+)
+from {{ package_name }}.api.errors import setup_error_handlers
+{%- if has_bot %}
+from {{ package_name }}.bot.providers import BotProvider
+{%- endif %}
+from {{ package_name }}.config import settings
+from {{ package_name }}.di.container import make_container
+from {{ package_name }}.platform.logging import configure_logging
+from {{ package_name }}.platform.metrics.build import record_build_info
+{%- if has_workers %}
+from {{ package_name }}.workers.app import start_publishers, stop_publishers
+from {{ package_name }}.workers.providers import DispatchProvider
+{%- endif %}
+
+
+@asynccontextmanager
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
+    container: AsyncContainer = app.state.dishka_container
+{%- if has_workers %}
+    await start_publishers()
+{%- endif %}
+    try:
+{%- if has_bot %}
+        await setup_bot(container)
+{%- endif %}
+        yield
+    finally:
+{%- if has_workers %}
+        await stop_publishers()
+{%- endif %}
+        await container.close()
+
+
+def _default_container() -> AsyncContainer:
+    return make_container({{ entry_providers | join(", ") }})
+
+
+def build_app(container: AsyncContainer | None = None) -> FastAPI:
+    configure_logging(settings)
+    record_build_info(settings)
+    app = FastAPI(
+        title="{{ project_name }}",
+        description="{{ project_description }}",
+        version=__version__,
+        lifespan=_lifespan,
+        openapi_url=None if settings.is_production else "/openapi.json",
+    )
+    setup_middleware(app, cors_origins=settings.cors_origins)
+    setup_routers(app)
+    setup_error_handlers(app)
+    setup_dishka(container or _default_container(), app)
+    return app

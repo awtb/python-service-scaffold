@@ -1,0 +1,62 @@
+from collections.abc import AsyncGenerator
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+from aiogram import Bot
+from aiogram.client.session.base import BaseSession
+from aiogram.methods import SendMessage, TelegramMethod
+from aiogram.types import Chat, Message
+from dishka import Provider, Scope, provide
+
+from {{ package_name }}.config import settings
+
+
+class RecordingSession(BaseSession):
+    """Stands in for the Telegram Bot API: records every call, answers locally."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.requests: list[TelegramMethod[Any]] = []
+
+    def sent[T: TelegramMethod[Any]](self, method_type: type[T]) -> list[T]:
+        return [
+            request for request in self.requests if isinstance(request, method_type)
+        ]
+
+    async def close(self) -> None:
+        return None
+
+    async def make_request(
+        self, bot: Bot, method: TelegramMethod[Any], timeout: int | None = None
+    ) -> Any:
+        self.requests.append(method)
+        if isinstance(method, SendMessage):
+            return Message(
+                message_id=len(self.requests),
+                date=datetime.now(UTC),
+                chat=Chat(id=int(method.chat_id), type="private"),
+                text=method.text,
+            )
+        return True
+
+    async def stream_content(self, *args: Any, **kwargs: Any) -> AsyncGenerator[bytes]:
+        raise AssertionError("unexpected file download")
+        yield b""
+
+
+class TelegramOverride(Provider):
+    def __init__(self, session: RecordingSession) -> None:
+        super().__init__()
+        self._session = session
+
+    @provide(scope=Scope.APP, override=True)
+    def bot(self) -> Bot:
+        return Bot(token=settings.telegram.bot_token, session=self._session)
+
+
+@pytest.fixture
+def telegram_api(di_overrides: list[Provider]) -> RecordingSession:
+    session = RecordingSession()
+    di_overrides.append(TelegramOverride(session))
+    return session

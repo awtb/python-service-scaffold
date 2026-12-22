@@ -1,0 +1,172 @@
+"""{{ project_name }} runtime CLI.
+
+Single entry point that dispatches to every runtime:
+
+    python -m {{ package_name }} <command> --help
+"""
+{%- if has_stream or has_users or has_workers %}
+
+import asyncio
+{%- endif %}
+
+import click
+{%- if has_api %}
+import uvicorn
+{%- endif %}
+{%- if has_workers %}
+from taskiq.cli.common_args import LogLevel
+from taskiq.cli.scheduler.args import SchedulerArgs
+from taskiq.cli.scheduler.run import run_scheduler
+from taskiq.cli.worker.args import WorkerArgs
+from taskiq.cli.worker.run import run_worker
+{%- endif %}
+
+from {{ package_name }} import __version__
+from {{ package_name }}.config import settings
+{%- if has_users %}
+from {{ package_name }}.di.container import make_container
+from {{ package_name }}.features.users.dto import UserDTO, UserInputDTO
+from {{ package_name }}.features.users.use_cases import (
+    CreateUser,
+    CreateUserCommand,
+)
+{%- endif %}
+from {{ package_name }}.platform.logging import (
+{%- if has_api %}
+    build_logging_config,
+{%- endif %}
+    configure_logging,
+)
+from {{ package_name }}.shared.errors import DomainError
+{%- if has_stream %}
+from {{ package_name }}.stream.app import build_stream_app
+{%- endif %}
+{%- if has_workers %}
+from {{ package_name }}.workers.app import BROKERS
+{%- if has_users %}
+from {{ package_name }}.workers.providers import DispatchProvider
+{%- endif %}
+
+_WORKER_MODULES = ["{{ package_name }}.workers.container"]
+{%- endif %}
+
+
+class DomainErrorGroup(click.Group):
+    """Report a `DomainError` from any command as a plain CLI error."""
+
+    def invoke(self, ctx: click.Context) -> object:
+        try:
+            return super().invoke(ctx)
+        except DomainError as error:
+            raise click.ClickException(str(error.detail)) from error
+
+
+@click.group(cls=DomainErrorGroup)
+def cli() -> None:
+    """{{ project_name }} runtime commands."""
+    configure_logging(settings)
+
+
+@cli.command("version")
+def show_version() -> None:
+    """Print the service version."""
+    click.echo(__version__)
+{%- if has_api %}
+
+
+@cli.command("api")
+@click.option("--host", default="0.0.0.0", show_default=True)
+@click.option("--port", default=8000, show_default=True, type=int)
+@click.option(
+    "--reload", is_flag=True, help="Enable auto-reload (dev only, forces 1 worker)."
+)
+@click.option("--workers", default=1, show_default=True, type=int)
+def run_api(host: str, port: int, reload: bool, workers: int) -> None:
+    """Run the FastAPI HTTP server (uvicorn)."""
+    uvicorn.run(
+        "{{ package_name }}.api.app:build_app",
+        host=host,
+        port=port,
+        reload=reload,
+        workers=1 if reload else workers,
+        log_config=build_logging_config(settings),
+        access_log=False,
+        factory=True,
+    )
+{%- endif %}
+{%- if has_workers %}
+
+
+@cli.command("taskiq-worker")
+@click.option(
+    "--queue",
+    required=True,
+    type=click.Choice(tuple(BROKERS)),
+    help="Queue this worker consumes from; each queue has its own broker.",
+)
+@click.option("--max-async-tasks", default=4, show_default=True, type=int)
+def run_taskiq_worker(queue: str, max_async_tasks: int) -> None:
+    """Run a TaskIQ worker for one queue."""
+    run_worker(
+        WorkerArgs(
+            broker=f"{{ package_name }}.workers.app:broker_{queue}",
+            modules=_WORKER_MODULES,
+            log_level=LogLevel.INFO,
+            workers=1,
+            max_async_tasks=max_async_tasks,
+            configure_logging=False,
+        )
+    )
+
+
+@cli.command("taskiq-scheduler")
+def run_taskiq_scheduler() -> None:
+    """Run the TaskIQ scheduler (cron-style periodic tasks)."""
+    asyncio.run(
+        run_scheduler(
+            SchedulerArgs(
+                scheduler="{{ package_name }}.workers.app:scheduler",
+                modules=_WORKER_MODULES,
+                log_level=LogLevel.INFO,
+                configure_logging=False,
+            )
+        )
+    )
+{%- endif %}
+{%- if has_stream %}
+
+
+@cli.command("stream")
+def run_stream() -> None:
+    """Run the FastStream subscribers."""
+    asyncio.run(build_stream_app().run())
+{%- endif %}
+{%- if has_users %}
+
+
+@cli.command("create-user")
+@click.option("--email", required=True, help="Email (login identifier).")
+@click.option("--name", required=True, help="Display name.")
+@click.password_option(
+    "--password",
+    prompt="Password",
+    confirmation_prompt="Confirm password",
+    help="Asked interactively when omitted, to keep it out of the shell history.",
+)
+def create_user(email: str, name: str, password: str) -> None:
+    """Create a user."""
+    user = asyncio.run(
+        _create_user(UserInputDTO(email=email, name=name, password=password))
+    )
+    click.echo(f"Created user {user.id} ({user.email})")
+
+
+async def _create_user(data: UserInputDTO) -> UserDTO:
+    container = make_container({% if has_workers %}DispatchProvider(){% endif %})
+    try:
+        async with container() as scope:
+            use_case = await scope.get(CreateUser)
+            return await use_case.execute(CreateUserCommand(data=data))
+    finally:
+        await container.close()
+{%- endif %}

@@ -1,0 +1,25 @@
+from typing import Any
+from uuid import uuid4
+
+import structlog
+from taskiq import TaskiqMessage, TaskiqMiddleware, TaskiqResult
+
+from {{ package_name }}.platform.logging.context import CONTEXT_LABEL_KEYS
+
+_BOUND_KEYS = ("request_id", "attempt", *CONTEXT_LABEL_KEYS)
+
+
+class TaskiqCorrelationMiddleware(TaskiqMiddleware):
+    def pre_execute(self, message: TaskiqMessage) -> TaskiqMessage:
+        bound: dict[str, object] = {
+            "request_id": uuid4().hex,
+            "attempt": int(message.labels.get("_retries", 0)) + 1,
+        }
+        for key in CONTEXT_LABEL_KEYS:
+            if (value := message.labels.get(key)) is not None:
+                bound[key] = value
+        structlog.contextvars.bind_contextvars(**bound)
+        return message
+
+    def post_execute(self, message: TaskiqMessage, result: TaskiqResult[Any]) -> None:
+        structlog.contextvars.unbind_contextvars(*_BOUND_KEYS)

@@ -1,0 +1,38 @@
+"""Fail when `.commit()` appears outside the unit of work.
+
+The transaction boundary lives in the unit of work. Every other file that still
+commits is listed in tools/commit_sites.txt as a ratchet: a change may remove a
+path from the list, never add one.
+"""
+
+import re
+import sys
+from pathlib import Path
+
+UOW = "src/{{ package_name }}/platform/db/uow.py"
+ALLOWED = frozenset(Path("tools/commit_sites.txt").read_text().split())
+COMMIT = re.compile(r"\.commit\(\)")
+
+
+def main() -> int:
+    offenders = sorted(
+        str(path)
+        for path in Path("src").rglob("*.py")
+        if str(path) != UOW
+        and str(path) not in ALLOWED
+        and COMMIT.search(path.read_text())
+    )
+    for path in offenders:
+        print(f"{path}: .commit() outside {UOW}; move it behind the unit of work")
+    stale = sorted(
+        path
+        for path in ALLOWED
+        if not Path(path).exists() or not COMMIT.search(Path(path).read_text())
+    )
+    for path in stale:
+        print(f"{path}: listed in tools/commit_sites.txt but no longer commits")
+    return 1 if offenders or stale else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,11 @@
+from aiogram import Router
+
+from {{ package_name }}.bot.routers import ping, start
+
+
+def build_router() -> Router:
+    """Build a fresh router tree: aiogram attaches a router to one parent only."""
+    router = Router(name="bot")
+    router.include_router(start.build_router())
+    router.include_router(ping.build_router())
+    return router

@@ -1,0 +1,32 @@
+{%- set has_platform_provider = has_postgres or has_redis or has_templating -%}
+{%- set has_use_cases = has_users or has_workers -%}
+from dishka import AsyncContainer, Provider, make_async_container
+
+from {{ package_name }}.di.providers import (
+    ConfigProvider,
+{%- if has_platform_provider %}
+    PlatformProvider,
+{%- endif %}
+{%- if has_users %}
+    RepoProvider,
+{%- endif %}
+{%- if has_use_cases %}
+    UseCaseProvider,
+{%- endif %}
+)
+
+
+def make_container(*providers: Provider) -> AsyncContainer:
+    return make_async_container(
+        ConfigProvider(),
+{%- if has_platform_provider %}
+        PlatformProvider(),
+{%- endif %}
+{%- if has_users %}
+        RepoProvider(),
+{%- endif %}
+{%- if has_use_cases %}
+        UseCaseProvider(),
+{%- endif %}
+        *providers,
+    )

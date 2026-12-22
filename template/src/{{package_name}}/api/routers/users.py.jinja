@@ -1,0 +1,88 @@
+from uuid import UUID
+
+from dishka import FromDishka
+from dishka.integrations.fastapi import DishkaRoute
+from fastapi import APIRouter, Depends, Query, status
+
+from {{ package_name }}.api.auth import CurrentUser, get_current_user
+from {{ package_name }}.api.schemas.base import Page
+from {{ package_name }}.api.schemas.users import (
+    UserCreate,
+    UserResponse,
+    UserUpdate,
+)
+from {{ package_name }}.features.users.dto import UserDTO
+from {{ package_name }}.features.users.use_cases import (
+    CreateUser,
+    CreateUserCommand,
+    DeleteUser,
+    DeleteUserCommand,
+    GetUser,
+    GetUserQuery,
+    ListUsers,
+    ListUsersQuery,
+    UpdateUser,
+    UpdateUserCommand,
+)
+from {{ package_name }}.shared.dto import PageDTO
+
+router = APIRouter(
+    route_class=DishkaRoute,
+    prefix="/users",
+    tags=["Users"],
+    dependencies=[Depends(get_current_user)],
+)
+
+
+@router.post(
+    "",
+    response_model=UserResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a user",
+)
+async def create_user(use_case: FromDishka[CreateUser], data: UserCreate) -> UserDTO:
+    return await use_case.execute(CreateUserCommand(data=data.to_input()))
+
+
+@router.get("", response_model=Page[UserResponse], summary="List users")
+async def list_users(
+    query: FromDishka[ListUsers],
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+) -> PageDTO[UserDTO]:
+    return await query.execute(ListUsersQuery(page=page, page_size=page_size))
+
+
+@router.get("/me", response_model=UserResponse, summary="Get the signed-in user")
+async def get_me(user: CurrentUser) -> UserDTO:
+    return user
+
+
+@router.get("/{user_id}", response_model=UserResponse, summary="Get a user by ID")
+async def get_user(query: FromDishka[GetUser], user_id: UUID) -> UserDTO:
+    return await query.execute(GetUserQuery(user_id=user_id))
+
+
+@router.patch(
+    "/{user_id}", response_model=UserResponse, summary="Update your own account"
+)
+async def update_user(
+    use_case: FromDishka[UpdateUser],
+    actor: CurrentUser,
+    user_id: UUID,
+    data: UserUpdate,
+) -> UserDTO:
+    return await use_case.execute(
+        UpdateUserCommand(actor_id=actor.id, user_id=user_id, data=data.to_updates())
+    )
+
+
+@router.delete(
+    "/{user_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Delete your own account",
+)
+async def delete_user(
+    use_case: FromDishka[DeleteUser], actor: CurrentUser, user_id: UUID
+) -> None:
+    await use_case.execute(DeleteUserCommand(actor_id=actor.id, user_id=user_id))

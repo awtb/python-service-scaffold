@@ -1,0 +1,10 @@
+from dishka import Provider, Scope, provide
+
+from {{ package_name }}.features.pings.protocols import PingDispatcher
+from {{ package_name }}.workers.tasks.pings import TaskiqPingDispatcher
+
+
+class DispatchProvider(Provider):
+    scope = Scope.APP
+
+    pings = provide(TaskiqPingDispatcher, provides=PingDispatcher)

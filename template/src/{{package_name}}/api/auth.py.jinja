@@ -1,0 +1,30 @@
+from typing import Annotated
+
+import structlog
+from dishka import FromDishka
+from dishka.integrations.fastapi import inject
+from fastapi import Depends, Request
+from fastapi.security import OAuth2PasswordBearer
+
+from {{ package_name }}.features.auth.use_cases import (
+    Authenticate,
+    AuthenticateQuery,
+)
+from {{ package_name }}.features.users.dto import UserDTO
+
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/v1/auth/token", auto_error=False)
+
+
+@inject
+async def get_current_user(
+    request: Request,
+    authenticate: FromDishka[Authenticate],
+    token: Annotated[str | None, Depends(oauth2_scheme)],
+) -> UserDTO:
+    user = await authenticate.execute(AuthenticateQuery(access_token=token))
+    request.state.user_id = str(user.id)
+    structlog.contextvars.bind_contextvars(user_id=request.state.user_id)
+    return user
+
+
+CurrentUser = Annotated[UserDTO, Depends(get_current_user)]

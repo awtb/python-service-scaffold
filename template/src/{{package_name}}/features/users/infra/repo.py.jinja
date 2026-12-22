@@ -1,0 +1,85 @@
+from uuid import UUID
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+
+from {{ package_name }}.features.users.dto import (
+    NewUserDTO,
+    UserCredentialsDTO,
+    UserDTO,
+    UserUpdatesDTO,
+)
+from {{ package_name }}.features.users.email import Email
+from {{ package_name }}.features.users.infra.models import User
+from {{ package_name }}.features.users.protocols import (
+    UserRepositoryProtocol,
+)
+from {{ package_name }}.shared.dto import PageDTO
+from {{ package_name }}.shared.errors import ConflictError, NotFoundError
+from {{ package_name }}.shared.repo import BaseRepository
+
+
+class UserRepository(BaseRepository, UserRepositoryProtocol):
+    async def create(self, user: NewUserDTO) -> UserDTO:
+        row = User(email=user.email, name=user.name, password_hash=user.password_hash)
+        self._session.add(row)
+        try:
+            await self._session.flush()
+        except IntegrityError as exc:
+            raise ConflictError(
+                "A user with this email already exists. Use another email"
+            ) from exc
+        await self._session.refresh(row)
+        return self._to_dto(row)
+
+    async def find(self, user_id: UUID) -> UserDTO | None:
+        row = await self._session.get(User, user_id)
+        return None if row is None else self._to_dto(row)
+
+    async def get_required(self, user_id: UUID) -> UserDTO:
+        return self._to_dto(await self._required_row(user_id))
+
+    async def find_credentials(self, email: str) -> UserCredentialsDTO | None:
+        row = await self._session.scalar(
+            select(User).where(func.lower(User.email) == Email.canonical(email))
+        )
+        if row is None:
+            return None
+        return UserCredentialsDTO(
+            id=row.id, password_hash=row.password_hash, is_active=row.is_active
+        )
+
+    async def list_page(self, page: int, page_size: int) -> PageDTO[UserDTO]:
+        return await self._page(
+            select(User).order_by(User.created_at, User.id),
+            page=page,
+            page_size=page_size,
+            mapper=self._to_dto,
+        )
+
+    async def update(self, user_id: UUID, updates: UserUpdatesDTO) -> UserDTO:
+        row = await self._required_row(user_id)
+        self._apply(row, updates.changes())
+        await self._session.flush()
+        await self._session.refresh(row)
+        return self._to_dto(row)
+
+    async def delete(self, user_id: UUID) -> None:
+        await self._session.delete(await self._required_row(user_id))
+
+    async def _required_row(self, user_id: UUID) -> User:
+        row = await self._session.get(User, user_id)
+        if row is None:
+            raise NotFoundError("User not found")
+        return row
+
+    @staticmethod
+    def _to_dto(row: User) -> UserDTO:
+        return UserDTO(
+            id=row.id,
+            email=row.email,
+            name=row.name,
+            is_active=row.is_active,
+            created_at=row.created_at,
+            updated_at=row.updated_at,
+        )

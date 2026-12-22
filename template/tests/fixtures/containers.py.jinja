@@ -1,0 +1,85 @@
+from collections.abc import Iterator
+{%- if has_postgres or has_redis %}
+from dataclasses import dataclass
+{%- endif %}
+
+import pytest
+{%- if has_postgres %}
+from sqlalchemy.engine import URL, make_url
+from testcontainers.community.postgres import PostgresContainer
+{%- endif %}
+{%- if has_workers %}
+from testcontainers.community.rabbitmq import RabbitMqContainer
+{%- endif %}
+{%- if has_redis %}
+from testcontainers.community.redis import RedisContainer
+{%- endif %}
+{%- if has_postgres %}
+
+POSTGRES_IMAGE = "postgres:16-alpine"
+{%- endif %}
+{%- if has_workers %}
+{% if not has_postgres %}
+{% endif -%}
+RABBITMQ_IMAGE = "rabbitmq:3.13-management-alpine"
+{%- endif %}
+{%- if has_redis %}
+{% if not (has_postgres or has_workers) %}
+{% endif -%}
+REDIS_IMAGE = "redis:7-alpine"
+{%- endif %}
+{%- if has_postgres %}
+
+
+@dataclass(frozen=True, slots=True)
+class PostgresServer:
+    url: URL
+
+    def database_url(self, name: str) -> str:
+        return self.url.set(database=name).render_as_string(hide_password=False)
+
+    @property
+    def admin_url(self) -> str:
+        return self.database_url("postgres")
+{%- endif %}
+{%- if has_redis %}
+
+
+@dataclass(frozen=True, slots=True)
+class RedisServer:
+    host: str
+    port: int
+
+    @property
+    def url(self) -> str:
+        return f"redis://{self.host}:{self.port}/0"
+{%- endif %}
+{%- if has_postgres %}
+
+
+@pytest.fixture(scope="session")
+def postgres_server() -> Iterator[PostgresServer]:
+    with PostgresContainer(POSTGRES_IMAGE, driver="asyncpg") as container:
+        yield PostgresServer(make_url(container.get_connection_url()))
+{%- endif %}
+{%- if has_workers %}
+
+
+@pytest.fixture(scope="session")
+def rabbitmq_url() -> Iterator[str]:
+    with RabbitMqContainer(RABBITMQ_IMAGE) as container:
+        host = container.get_container_host_ip()
+        port = container.get_exposed_port(5672)
+        yield f"amqp://guest:guest@{host}:{port}/"
+{%- endif %}
+{%- if has_redis %}
+
+
+@pytest.fixture(scope="session")
+def redis_server() -> Iterator[RedisServer]:
+    with RedisContainer(REDIS_IMAGE) as container:
+        yield RedisServer(
+            host=container.get_container_host_ip(),
+            port=int(container.get_exposed_port(container.port)),
+        )
+{%- endif %}

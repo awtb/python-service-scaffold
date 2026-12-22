@@ -1,4 +1,36 @@
+import os
+
+os.environ["ENVIRONMENT"] = "development"
+{%- if has_users %}
+os.environ["JWT_SECRET_KEY"] = "test-secret-key-with-at-least-32-bytes"
+{%- endif %}
+{%- if has_bot %}
+os.environ["TELEGRAM_BOT_TOKEN"] = "123456:TEST"
+os.environ["TELEGRAM_WEBHOOK_URL"] = "https://example.com/telegram"
+os.environ["TELEGRAM_WEBHOOK_SECRET"] = "test-webhook-secret"
+{%- endif %}
+
 pytest_plugins = [
-{% if include_http_runtime %}    "tests.support.http"{% if include_postgresql_integration %},{% endif %}
-{% endif %}{% if include_postgresql_integration %}    "tests.support.postgresql"
-{% endif %}]
+{%- if has_postgres or has_redis or has_workers %}
+    "tests.fixtures.containers",
+{%- endif %}
+{%- if has_postgres %}
+    "tests.fixtures.database",
+{%- endif %}
+{%- if has_bot %}
+    "tests.fixtures.telegram",
+{%- endif %}
+    "tests.fixtures.di",
+{%- if has_users %}
+    "tests.fixtures.faker",
+{%- endif %}
+{%- if has_api %}
+    "tests.fixtures.http",
+{%- endif %}
+{%- if has_redis %}
+    "tests.fixtures.redis",
+{%- endif %}
+{%- if has_workers %}
+    "tests.fixtures.taskiq",
+{%- endif %}
+]

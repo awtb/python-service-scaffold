@@ -1,0 +1,21 @@
+from dataclasses import dataclass
+
+from {{ package_name }}.features.users.dto import UserDTO
+from {{ package_name }}.features.users.protocols import (
+    UserRepositoryProtocol,
+)
+from {{ package_name }}.shared.dto import PageDTO
+
+
+@dataclass(frozen=True, slots=True)
+class ListUsersQuery:
+    page: int
+    page_size: int
+
+
+class ListUsers:
+    def __init__(self, users: UserRepositoryProtocol) -> None:
+        self._users = users
+
+    async def execute(self, query: ListUsersQuery) -> PageDTO[UserDTO]:
+        return await self._users.list_page(query.page, query.page_size)

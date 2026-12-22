@@ -1,0 +1,89 @@
+from aiogram.methods import SendMessage, SetMyCommands, SetWebhook
+from httpx import AsyncClient
+
+from {{ package_name }}.config import settings
+
+from tests.fixtures.telegram import RecordingSession
+
+SECRET_HEADER = "X-Telegram-Bot-Api-Secret-Token"
+CHAT_ID = 42
+
+
+def command_update(command: str) -> dict[str, object]:
+    return {
+        "update_id": 1,
+        "message": {
+            "message_id": 1,
+            "date": 1_700_000_000,
+            "chat": {"id": CHAT_ID, "type": "private"},
+            "from": {"id": CHAT_ID, "is_bot": False, "first_name": "test"},
+            "text": command,
+            "entities": [{"type": "bot_command", "offset": 0, "length": len(command)}],
+        },
+    }
+
+
+def secret_headers(
+    secret: str | None = settings.telegram.webhook_secret,
+) -> dict[str, str]:
+    return {} if secret is None else {SECRET_HEADER: secret}
+
+
+class TestBotStartup:
+    async def test_registers_commands_and_webhook(
+        self, http_client: AsyncClient, telegram_api: RecordingSession
+    ) -> None:
+        [commands] = telegram_api.sent(SetMyCommands)
+        [webhook] = telegram_api.sent(SetWebhook)
+
+        assert [command.command for command in commands.commands] == ["start", "ping"]
+        assert webhook.url == settings.telegram.webhook_url
+        assert webhook.secret_token == settings.telegram.webhook_secret
+
+
+class TestTelegramWebhook:
+    async def test_answers_pong_when_ping_command_arrives(
+        self, http_client: AsyncClient, telegram_api: RecordingSession
+    ) -> None:
+        response = await http_client.post(
+            "/telegram", json=command_update("/ping"), headers=secret_headers()
+        )
+
+        assert response.status_code == 200, response.text
+        [reply] = telegram_api.sent(SendMessage)
+        assert reply.chat_id == CHAT_ID
+        assert reply.text == f"pong:{settings.service_name}:telegram"
+
+    async def test_offers_ping_button_when_start_command_arrives(
+        self, http_client: AsyncClient, telegram_api: RecordingSession
+    ) -> None:
+        response = await http_client.post(
+            "/telegram", json=command_update("/start"), headers=secret_headers()
+        )
+
+        assert response.status_code == 200, response.text
+        [reply] = telegram_api.sent(SendMessage)
+        [[button]] = reply.reply_markup.inline_keyboard
+        assert button.callback_data == "ping:ping"
+
+    async def test_rejects_update_when_secret_is_wrong(
+        self, http_client: AsyncClient, telegram_api: RecordingSession
+    ) -> None:
+        response = await http_client.post(
+            "/telegram", json=command_update("/ping"), headers=secret_headers("wrong")
+        )
+
+        assert response.status_code == 403
+        assert telegram_api.sent(SendMessage) == []
+
+    async def test_rejects_update_when_secret_is_not_ascii(
+        self, http_client: AsyncClient, telegram_api: RecordingSession
+    ) -> None:
+        response = await http_client.post(
+            "/telegram",
+            json=command_update("/ping"),
+            headers={SECRET_HEADER.encode(): "é".encode("latin-1")},
+        )
+
+        assert response.status_code == 403
+        assert telegram_api.sent(SendMessage) == []

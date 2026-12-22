@@ -1,0 +1,105 @@
+from aio_pika import ExchangeType
+from dishka import AsyncContainer
+from dishka.integrations.taskiq import setup_dishka
+from taskiq import SimpleRetryMiddleware, TaskiqEvents, TaskiqScheduler, TaskiqState
+from taskiq.schedule_sources import LabelScheduleSource
+from taskiq_aio_pika import AioPikaBroker
+from taskiq_aio_pika.exchange import Exchange
+from taskiq_aio_pika.queue import Queue
+
+from {{ package_name }}.config import settings
+from {{ package_name }}.platform.logging import configure_logging
+from {{ package_name }}.platform.taskiq.middlewares import (
+    TaskiqCorrelationMiddleware,
+    TaskiqLoggingMiddleware,
+    TaskiqMetricsMiddleware,
+)
+
+# Transient failures that re-running the same task tends to clear. Deterministic
+# failures (validation, missing input) are excluded on purpose so they fail fast.
+# TimeoutError also covers TaskIQ's own per-task `timeout` label.
+RETRYABLE_EXCEPTIONS: tuple[type[Exception], ...] = (ConnectionError, TimeoutError)
+
+_PREFETCH = 4
+
+# Worker processes are spawned and re-import this module, so logging is
+# configured here rather than in the CLI command that launches them.
+configure_logging(settings)
+
+
+def _build_broker(queue: str) -> AioPikaBroker:
+    name = f"taskiq.{queue}"
+    return AioPikaBroker(
+        url=settings.queues.rabbitmq_url,
+        exchange=Exchange(name=name, type=ExchangeType.DIRECT),
+        task_queues=[Queue(name=name)],
+        qos=_PREFETCH,
+    ).with_middlewares(
+        TaskiqCorrelationMiddleware(),
+        TaskiqLoggingMiddleware(),
+        TaskiqMetricsMiddleware(
+            server_port=settings.queues.metrics_port,
+            server_addr=settings.queues.metrics_addr,
+        ),
+        SimpleRetryMiddleware(
+            default_retry_label=True,
+            default_retry_count=2,
+            types_of_exceptions=RETRYABLE_EXCEPTIONS,
+        ),
+    )
+
+
+# One broker per queue, named `broker_<queue>`: the CLI builds the import path
+# from the queue name. Add a queue by adding a broker here and to BROKERS.
+broker_default = _build_broker("default")
+
+BROKERS: dict[str, AioPikaBroker] = {
+    "default": broker_default,
+}
+
+
+# A worker process is launched against ONE broker. Every other broker must
+# still be connected in that process, or a task that `.kiq()`s onto another
+# queue finds no write channel. Only the launched broker fires WORKER_STARTUP,
+# so this runs once per worker and starts the rest as publish-only.
+async def _start_secondary_brokers(_: TaskiqState) -> None:
+    for secondary in BROKERS.values():
+        if not secondary.is_worker_process and secondary.write_channel is None:
+            await secondary.startup()
+
+
+async def _stop_secondary_brokers(_: TaskiqState) -> None:
+    for secondary in BROKERS.values():
+        if not secondary.is_worker_process and secondary.write_channel is not None:
+            await secondary.shutdown()
+
+
+for _broker in BROKERS.values():
+    _broker.add_event_handler(TaskiqEvents.WORKER_STARTUP, _start_secondary_brokers)
+    _broker.add_event_handler(TaskiqEvents.WORKER_SHUTDOWN, _stop_secondary_brokers)
+
+
+# A scheduled task must live on its scheduler's broker; reach another queue by
+# `.kiq()`-ing onto it from inside the scheduled task.
+scheduler = TaskiqScheduler(
+    broker=broker_default,
+    sources=[LabelScheduleSource(broker_default)],
+)
+
+
+async def start_publishers() -> None:
+    """Connect every broker for `.kiq()` in a process that is not a worker."""
+    for broker in BROKERS.values():
+        if not broker.is_worker_process:
+            await broker.startup()
+
+
+async def stop_publishers() -> None:
+    for broker in BROKERS.values():
+        if not broker.is_worker_process:
+            await broker.shutdown()
+
+
+def setup_container(container: AsyncContainer) -> None:
+    for broker in BROKERS.values():
+        setup_dishka(container, broker)

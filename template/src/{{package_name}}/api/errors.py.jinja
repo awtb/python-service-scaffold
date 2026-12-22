@@ -1,0 +1,51 @@
+import structlog
+from fastapi import FastAPI, Request, status
+from fastapi.responses import JSONResponse
+
+from {{ package_name }}.shared.errors import (
+    ConflictError,
+    DomainError,
+    ForbiddenError,
+    InvalidInputError,
+    NotFoundError,
+    RateLimitedError,
+    UnauthorizedError,
+    UnavailableError,
+    UnprocessableError,
+    UpstreamError,
+)
+
+logger = structlog.get_logger(__name__)
+
+STATUS_BY_ERROR: dict[type[DomainError], int] = {
+    InvalidInputError: status.HTTP_400_BAD_REQUEST,
+    UnauthorizedError: status.HTTP_401_UNAUTHORIZED,
+    ForbiddenError: status.HTTP_403_FORBIDDEN,
+    NotFoundError: status.HTTP_404_NOT_FOUND,
+    ConflictError: status.HTTP_409_CONFLICT,
+    UnprocessableError: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    RateLimitedError: status.HTTP_429_TOO_MANY_REQUESTS,
+    UpstreamError: status.HTTP_502_BAD_GATEWAY,
+    UnavailableError: status.HTTP_503_SERVICE_UNAVAILABLE,
+}
+
+
+def status_for(error: DomainError) -> int:
+    for cls in type(error).__mro__:
+        if cls in STATUS_BY_ERROR:
+            return STATUS_BY_ERROR[cls]
+    return status.HTTP_500_INTERNAL_SERVER_ERROR
+
+
+async def domain_error_handler(request: Request, error: DomainError) -> JSONResponse:
+    status_code = status_for(error)
+    if status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR:
+        logger.error("api.unmapped_domain_error", exc_info=error)
+    body: dict[str, object] = {"detail": error.detail}
+    if error.code is not None:
+        body["code"] = error.code
+    return JSONResponse(body, status_code=status_code)
+
+
+def setup_error_handlers(app: FastAPI) -> None:
+    app.exception_handler(DomainError)(domain_error_handler)

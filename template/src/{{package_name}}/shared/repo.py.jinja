@@ -1,0 +1,43 @@
+from collections.abc import Callable
+from math import ceil
+
+from sqlalchemy import Select, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from {{ package_name }}.shared.dto import PageDTO
+
+
+class BaseRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def _count[*Ts](self, query: Select[*Ts]) -> int:
+        total = await self._session.scalar(
+            select(func.count()).select_from(query.order_by(None).subquery())
+        )
+        return int(total or 0)
+
+    async def _page[R, T](
+        self,
+        query: Select[R],
+        *,
+        page: int,
+        page_size: int,
+        mapper: Callable[[R], T],
+    ) -> PageDTO[T]:
+        total = await self._count(query)
+        rows = await self._session.scalars(
+            query.offset((page - 1) * page_size).limit(page_size)
+        )
+        return PageDTO(
+            items=[mapper(row) for row in rows.all()],
+            page=page,
+            page_size=page_size,
+            total_pages=ceil(total / page_size) if total else 0,
+            total_items=total,
+        )
+
+    @staticmethod
+    def _apply(row: object, changes: dict[str, object]) -> None:
+        for name, value in changes.items():
+            setattr(row, name, value)
