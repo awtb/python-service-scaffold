@@ -1,0 +1,9 @@
+# The scaffold itself has no Python to lint (templates are Jinja); rendered
+# projects are checked by `just check-template`. Here we only hold commit
+# messages to the same convention the generated projects use.
+repos:
+  - repo: https://github.com/commitizen-tools/commitizen
+    rev: v4.20.1
+    hooks:
+      - id: commitizen
+        stages: [commit-msg]

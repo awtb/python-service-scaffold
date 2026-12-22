@@ -1,58 +1,70 @@
 # Scaffold development tasks.
 
 render_root         := "examples/generated"
-project_name        := "Health Service"
-project_slug        := "health-service"
-package_name        := "health_service"
 project_description := "Minimal Python service scaffold"
-python_version      := "3.13"
+python_version      := "3.15"
 
 # Show available recipes.
 help:
     @just --list
 
+# Install the git hooks (conventional commit messages).
+install:
+    uvx pre-commit install --hook-type commit-msg
+
 # Print the current scaffold version.
 version:
     @cat VERSION
 
-# Render the canonical example project (HTTP + PostgreSQL + tests).
+# Render the canonical example project (API + PostgreSQL + users).
 render:
-    @just _render '{{ project_slug }}' '{{ package_name }}' '{{ project_name }}' \
-        include_http_runtime=true include_postgresql_integration=true include_tests=true
+    @just _render 'users-service' 'users_service' 'Users Service' \
+        include_http_runtime=true include_postgresql_integration=true include_users_feature=true
 
-# Render the canonical example project and run its tests.
+# Render the canonical example project, then lint and test it.
 test-rendered:
-    @just _render-test '{{ project_slug }}' '{{ package_name }}' '{{ project_name }}' \
-        include_http_runtime=true include_postgresql_integration=true include_tests=true
+    @just _render-check 'users-service' 'users_service' 'Users Service' \
+        include_http_runtime=true include_postgresql_integration=true include_users_feature=true
 
 # Render the canonical example and show its resolved compose config.
 compose-config-rendered: render
-    docker compose -f {{ render_root }}/{{ project_slug }}/compose.yaml config
+    docker compose -f {{ render_root }}/users-service/compose.dev.yml config
 
-# Render and test the full matrix of representative variants.
+# Render, lint and test the full matrix of representative variants (needs Docker).
 check-template: test-rendered
-    docker compose -f {{ render_root }}/{{ project_slug }}/compose.yaml config
-    @just _render-test 'cli-service'        'cli_service'        'CLI Service' \
+    @just _render-check 'cli-service'        'cli_service'        'CLI Service' \
+        include_http_runtime=false
+    @just _render-check 'api-service'        'api_service'        'API Service' \
+        include_http_runtime=true
+    @just _render-check 'database-service'   'database_service'   'Database Service' \
         include_http_runtime=false include_postgresql_integration=true
-    @just _render-test 'stateless-service'  'stateless_service'  'Stateless Service' \
-        include_http_runtime=true include_postgresql_integration=false
-    @just _render-test 'users-service'      'users_service'      'Users Service' \
-        include_http_runtime=true include_postgresql_integration=true include_users_feature=true
-    @just _render-test 'stream-service'     'stream_service'     'Stream Service' \
-        include_http_runtime=false include_stream_runtime=true include_redis_integration=true
-    @just _render-test 'bot-service'        'bot_service'        'Bot Service' \
+    @just _render-check 'workers-service'    'workers_service'    'Workers Service' \
+        include_http_runtime=false include_workers_runtime=true
+    @just _render-check 'jobs-api-service'   'jobs_api_service'   'Jobs API Service' \
+        include_http_runtime=true include_workers_runtime=true
+    @just _render-check 'stream-service'     'stream_service'     'Stream Service' \
+        include_http_runtime=false include_redis_integration=true include_stream_runtime=true
+    @just _render-check 'bot-service'        'bot_service'        'Bot Service' \
         include_http_runtime=true include_tg_bot_runtime=true
-    @just _render-test 'templating-service' 'templating_service' 'Templating Service' \
+    @just _render-check 'templating-service' 'templating_service' 'Templating Service' \
         include_http_runtime=false include_templating_component=true
+    @just _render-check 'untested-service'   'untested_service'   'Untested Service' \
+        include_http_runtime=true include_postgresql_integration=true include_users_feature=true \
+        include_tests=false
+    @just _render-check 'full-service'       'full_service'       'Full Service' \
+        include_http_runtime=true include_tg_bot_runtime=true include_workers_runtime=true \
+        include_redis_integration=true include_stream_runtime=true \
+        include_postgresql_integration=true include_users_feature=true \
+        include_templating_component=true
 
 # Remove every rendered example project.
 clean-generated:
     rm -rf {{ render_root }}/*
 
-# Render a project into examples/generated/<slug>. Extra answers are bare key=value pairs.
+# Render the working tree into examples/generated/<slug>. Extra answers are bare key=value pairs.
 _render slug package name *answers:
     rm -rf {{ render_root }}/{{ slug }}
-    copier copy --defaults \
+    copier copy --defaults --vcs-ref HEAD \
         -d project_name='{{ name }}' \
         -d project_slug='{{ slug }}' \
         -d package_name='{{ package }}' \
@@ -61,13 +73,19 @@ _render slug package name *answers:
         {{ prepend("-d ", answers) }} \
         . {{ render_root }}/{{ slug }}
 
-# Render a variant and run its test suite when the variant includes tests.
-_render-test slug package name *answers:
+# Render a variant, then run its own `just lint` and, when it has tests, `just test`.
+_render-check slug package name *answers:
     #!/usr/bin/env sh
     set -eu
     just _render '{{ slug }}' '{{ package }}' '{{ name }}' {{ answers }}
-    if [ -d '{{ render_root }}/{{ slug }}/tests' ]; then
-        cd '{{ render_root }}/{{ slug }}' && just test
+    cd '{{ render_root }}/{{ slug }}'
+    # pre-commit only sees files git knows about.
+    git init -q
+    git add -A
+    uv sync
+    just lint
+    if [ -d tests ]; then
+        just test
     else
         echo 'Rendered project tests are disabled; skipping.'
     fi
